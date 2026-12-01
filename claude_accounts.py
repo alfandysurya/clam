@@ -12,9 +12,15 @@
   clam list                   every background chat and the login it uses
   clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
                               move this chat (or another) to the other login: same chat, same ID, no copy
+  clam start                  new chat on the account with the most usage left, with Opus (claude options pass through)
+  clam route [connector]      which account has which connector, and its tools (no tokens used)
+  clam ask <connector> [--tools a,b] [--write] "<plan>"
+                              run a plan with that connector on the account that has it, with a small model;
+                              only the result comes back
+  clam auto on|off [--at 90]  move a background chat to the other account when its usage reaches 90%
   clam command work cw        your own command for an account (claude / claude2 stay); clam command: list them
   clam sync                   index chats and send/get notes with your other devices (= clam memory sync)
-  clam rename work Acme   show an account under your own name (clam rename work: back to work)
+  clam rename work Acme       show an account under your own name (clam rename work: back to work)
   clam login|logout work      log in to an account (in a normal terminal), or log out of it
   clam menubar                usage and chats of both accounts in the macOS menu bar (menubar off: remove)
   clam memory                 search past chats, or give new chats notes from them (see: memory help)
@@ -608,10 +614,7 @@ def switch(argv):
         ok, msg = move(s["id"], to, prompt)
         print("%s: %s%s." % (s.get("name"), msg, "" if "new ID" in msg else " (ID %s)" % s["id"]))
         return 0 if ok else 1
-    # A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends.
-    subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "move", s["id"], to] + ([prompt] if prompt else []),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, cwd=HOME, env=clean_env())
+    queue_move(s["id"], to, prompt)
     print("Moving this chat from %s to %s when this reply ends. Same chat, same name, %s; no copy.\n"
           "It closes for a few seconds. Then open it again from the session list,\n"
           "or in a normal terminal (no !): claude attach %s" % (label_of(frm), label_of(to), "same ID (%s)" % s["id"] if new_id(s) == s["id"] else
@@ -882,6 +885,7 @@ def install(force=False):
         on = False
     if on:
         main(["", "memory", "on"])
+    main(["", "auto", "refresh"])
     old = os.path.join(HOME, ".claude", "statusline-accounts.py")   # earlier one-file version
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
@@ -997,9 +1001,38 @@ def uninstall():
     if os.path.exists(AGENT) or os.path.exists(APP):
         menubar(False)
     main(["", "memory", "off"])
+    main(["", "auto", "off"])
     shutil.rmtree(STATE, ignore_errors=True)
     print("Removed commands and status line. Logins kept: second login is Keychain item %r."
           % keychain_service(ACCOUNTS[1][2]))
+
+
+def queue_move(ident, to, prompt=None):
+    """A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends."""
+    subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "move", ident, to] + ([prompt] if prompt else []),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd=HOME, env=clean_env())
+
+
+START_MODEL = "opus"   # clam start: the strong model on the account with the most usage left
+
+
+def start_chat(args):
+    """`clam start [claude options]`: a new chat on the account with the most usage left, on START_MODEL."""
+    now = time.time()
+    to = pick("best", None, now)
+    if not any(a == "--model" or a.startswith("--model=") for a in args):
+        args = ["--model", START_MODEL] + args
+    folder = dict((n, f) for n, _, f in ACCOUNTS)[to]
+    env = {k: v for k, v in os.environ.items() if k != VAR}
+    if folder:
+        env[VAR] = folder
+    used = ", ".join("%s %d%%" % (label_of(n), usage_score(load(n), now)) for n, _, _ in ACCOUNTS)
+    sys.stderr.write("clam: starting on %s, the most usage left (%s)\n" % (label_of(to), used))
+    exe = shutil.which("claude") or os.path.join(BIN, "claude")
+    if os.name == "nt":
+        return subprocess.call([exe] + args, env=env)
+    os.execve(exe, [exe] + args, env)
 
 
 def main(argv):
@@ -1010,6 +1043,13 @@ def main(argv):
         return probe(argv[2], argv[3])
     if cmd == "switch":
         return switch(argv[2:])
+    if cmd in ("route", "ask", "auto"):
+        sys.path.insert(0, REPO)
+        sys.modules.setdefault("claude_accounts", sys.modules[__name__])
+        import claude_route
+        return claude_route.main(argv[1:])
+    if cmd == "start":
+        return start_chat(argv[2:])
     if cmd == "memory":
         sys.path.insert(0, REPO)   # -I leaves the script's own folder out
         sys.modules.setdefault("claude_accounts", sys.modules[__name__])

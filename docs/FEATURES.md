@@ -6,6 +6,7 @@ say in a chat. "work" and "personal" below also accept your own names from `clam
 
 - [Menu bar app](#menu-bar-app-macos)
 - [Command line](#command-line)
+- [Auto-routing](#auto-routing)
 - [In a chat](#in-a-chat)
 - [Status line](#status-line)
 - [What clam stores](#what-clam-stores)
@@ -144,6 +145,40 @@ signed `clam`; devices are named by a random ID.
 | `clam doctor` | Checks both logins, that they are separate, the status line and the commands. `--json` for programs. |
 | `clam menubar` / `clam menubar off` | Build and start the menu bar app / remove it. |
 
+## Auto-routing
+
+Use each account for what it has, with as few tokens as possible.
+
+| Command | Does |
+|---|---|
+| `clam start` | New chat on the account with the most usage left, with Opus. Other `claude` options pass through (`clam start -c`, `clam start --model sonnet`). |
+| `clam route` | Which account has which connector, and how many tools. No tokens: Claude Code lists them and stops before any model call. Renewed in the background once a day; `--refresh` now. |
+| `clam route <connector>` | The login that has it (the one with more usage left first) and its tool names, split into read and change. |
+| `clam ask <connector> [--tools a,b] [--write] "<plan>"` | Runs the plan on the account that has the connector, with Haiku, and prints only the result plus one cost line. |
+| `clam auto on [--at 90]` / `off` | When a reply ends and this background chat's account is at 90% or more, and the other is under 80%, the chat moves there. Off by default. |
+
+### How `clam ask` keeps tokens low
+
+The idea comes from Cloudflare's [Code Mode](https://developers.cloudflare.com/agents/tools/codemode/). The model in
+your chat does not load the connector's tools. It looks up the tool names (`clam route`), writes a short plan, and a
+small model runs it elsewhere. The calls in between and their raw data stay there; only the answer comes back.
+
+- Only the tools named in `--tools` are loaded; every other connector and tool is left out. Without `--tools`, all
+  read tools of that connector.
+- Claude Code's own instructions, hooks and skills are left out; the small model gets a short instruction instead.
+- Tools that change data (create, edit, comment, send) are loaded only with `--write`. Claude asks you first.
+- At most 90 seconds and 8,000 characters of result.
+- `~/.claude/account-usage/ask.log` keeps what ran (account, connector, tools, time, tokens), never what it said.
+
+Measured on Atlassian with two chained calls: about 21k tokens on the other account (mostly cached) and 14 s; the
+chat itself got 4 lines. Loading all connectors there instead took 153k tokens.
+
+In a chat you don't type these: ask for the Jira issue, the calendar or the sheet, and Claude uses `clam ask` when
+this chat's account does not have that connector.
+
+Built on undocumented Claude Code behavior (version 2.1.333): an unknown model name stops a run after it lists its
+tools, and `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` makes it wait for connectors. A Claude Code update can change either.
+
 ## In a chat
 
 Two skills come with clam, so you can ask in plain words.
@@ -161,9 +196,10 @@ Two skills come with clam, so you can ask in plain words.
 | "share this project between accounts" | `clam memory share` |
 | "forget that chat" | `clam memory forget <ID>` (asks first) |
 | "sync my chats" | `clam sync` |
+| "what's in DATA-123?" on an account without Atlassian | `clam route atlassian mcp`, then `clam ask atlassian mcp --tools getJiraIssue "..."` |
 
-When a connector such as Atlassian says "not connected", Claude checks the account first and offers to switch,
-instead of asking you to reconnect it.
+When this chat's account does not have a connector, Claude runs the request on the account that has it
+(`clam ask`) instead of asking you to reconnect it or moving the chat.
 
 ## Status line
 
@@ -180,7 +216,7 @@ reset and no newer number exists yet. Built-in `/usage` and `/status` can show t
 ## What clam stores
 
 Everything is in `~/.claude/account-usage` (folder `700`): usage numbers and reset times, shown names and own
-commands (`names.json`), the memory index (`memory.db`, `600`), the sync copy (`sync/`), the log of moves, and the
+commands (`names.json`), the memory index (`memory.db`, `600`), the sync copy (`sync/`), the log of moves, the connector catalog (`route.json`) and `ask.log`, and the
 probes' Claude config folders (account name and email, no login token). The menu bar app keeps its two pickers and
 which alerts it already sent in macOS user defaults (`local.clam.menubar`). Login tokens stay where Claude Code keeps
 them (macOS Keychain) and are never read.

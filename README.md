@@ -20,6 +20,9 @@
 | 10 | **Usage alerts** | notification at 85% and 95% of a limit, and when it resets | menu bar app |
 | 11 | **Sync chats between devices** | short notes through your own private GitHub repo | "sync my chats", `clam sync` |
 | 12 | **Your own names** | show an account as "Acme"; your own command such as `cw` | `clam rename`, `clam command` |
+| 13 | **Use the other account's connectors** | Jira on work from a personal chat: a small model runs it there, only the answer comes back | ask for it, `clam ask` |
+| 14 | **Start where usage is left** | new chat on the account with the most usage left, with Opus | `clam start` |
+| 15 | **Move before a limit** | a background chat moves to the other account at 90% (off by default) | `clam auto on` |
 
 **Every feature, command and option: [docs/FEATURES.md](docs/FEATURES.md).**
 

@@ -599,5 +599,143 @@ class Move(Base):
         self.assertIn("personal  %s  My chat" % self.ID, ca.listing())
 
 
+INIT = {"type": "system", "subtype": "init", "mcp_servers": [
+    {"name": "claude.ai Atlassian MCP", "status": "connected"}, {"name": "claude.ai Atlassian Rovo", "status": "pending"},
+    {"name": "claude.ai Gmail", "status": "connected"}],
+    "tools": ["Bash", "mcp__claude_ai_Atlassian_MCP__getJiraIssue", "mcp__claude_ai_Atlassian_MCP__createJiraIssue",
+              "mcp__claude_ai_Atlassian_MCP__atlassianUserInfo", "mcp__claude_ai_Gmail__search_threads"]}
+
+
+class Route(Base):
+    """clam route / ask / auto: no real Claude Code runs."""
+    def setUp(self):
+        super().setUp()
+        import claude_route
+        self.r = claude_route
+        os.makedirs(ca.STATE)
+        self.cat = {"claude2": {"at": time.time(), "servers": self.r.parse_init(json.dumps(INIT))},
+                    "claude": {"at": time.time(), "servers": {"claude_ai_Gmail": {
+                        "name": "claude.ai Gmail", "status": "connected", "tools": ["search_threads"]}}}}
+        write(self.r.path(), json.dumps(self.cat))
+
+    def test_catalog_parse_and_merge(self):
+        s = self.r.parse_init("noise\n" + json.dumps(INIT))
+        self.assertEqual(s["claude_ai_Atlassian_MCP"]["tools"], ["getJiraIssue", "createJiraIssue", "atlassianUserInfo"])
+        self.assertEqual(s["claude_ai_Atlassian_Rovo"], {"name": "claude.ai Atlassian Rovo", "status": "pending", "tools": []})
+        old = {"claude_ai_Atlassian_Rovo": {"name": "x", "status": "connected", "tools": ["search"]},
+               "claude_ai_Gone": {"name": "Gone", "status": "connected", "tools": ["a"]}}
+        m = self.r.merge(old, s)
+        self.assertEqual(m["claude_ai_Atlassian_Rovo"]["tools"], ["search"])    # still connecting: keeps last tools
+        self.assertIn("claude_ai_Gone", m)                                      # not listed yet: kept
+        self.assertIsNone(self.r.parse_init("not json"))
+
+    def test_find_and_where(self):
+        with self.assertRaises(SystemExit):
+            self.r.find(self.cat, "atlassian")                                  # MCP or Rovo: must say which
+        k, name, per = self.r.find(self.cat, "Atlassian MCP")
+        self.assertEqual((k, sorted(per)), ("claude_ai_Atlassian_MCP", ["claude2"]))
+        k, name, per = self.r.find(self.cat, "gmail")
+        ca.save("claude", {"five_hour": w(95, time.time() + 999)})
+        ca.save("claude2", {"five_hour": w(20, time.time() + 999)})
+        self.assertEqual(self.r.where(per), ["claude2", "claude"])               # most usage left first
+        with self.assertRaises(SystemExit):
+            self.r.find(self.cat, "slack")
+
+    def run_ask(self, args, result="DONE", code=0):
+        calls = []
+
+        class P:
+            def __init__(s, argv, env=None, **k):
+                calls.append((argv, env))
+                s.returncode = code
+
+            def communicate(s, timeout=None):
+                return json.dumps({"result": result, "usage": {"input_tokens": 3, "cache_read_input_tokens": 9000}}), ""
+        old = self.r.subprocess.Popen
+        self.r.subprocess.Popen = P
+        self.addCleanup(setattr, self.r.subprocess, "Popen", old)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self.r.ask(list(args))
+        return rc, out.getvalue(), calls
+
+    def test_ask_loads_only_the_named_read_tools(self):
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "get DATA-1"])
+        argv, env = calls[0]
+        self.assertEqual(rc, 0)
+        self.assertEqual(env[ca.VAR], W2)                                       # on the account that has it
+        self.assertEqual(argv[argv.index("--model") + 1], "haiku")
+        allowed = argv[argv.index("--allowedTools") + 1:argv.index("--disallowedTools")]
+        denied = argv[argv.index("--disallowedTools") + 1:argv.index("--")]
+        self.assertEqual(allowed, ["mcp__claude_ai_Atlassian_MCP__getJiraIssue"])
+        self.assertIn("mcp__claude_ai_Gmail", denied)                            # every other connector left out
+        self.assertIn("mcp__claude_ai_Atlassian_MCP__createJiraIssue", denied)  # and the unused tools
+        self.assertEqual(argv[-1], "get DATA-1")
+        self.assertIn("DONE", out)
+        self.assertIn("9k tokens there", out)
+
+    def test_ask_never_changes_data_without_write(self):
+        with self.assertRaises(SystemExit):
+            self.run_ask(["atlassian mcp", "--tools", "createJiraIssue", "make one"])
+        rc, out, calls = self.run_ask(["atlassian mcp", "list mine"])           # no --tools: read ones only
+        allowed = calls[0][0][calls[0][0].index("--allowedTools") + 1:calls[0][0].index("--disallowedTools")]
+        self.assertEqual(sorted(allowed), ["mcp__claude_ai_Atlassian_MCP__atlassianUserInfo",
+                                           "mcp__claude_ai_Atlassian_MCP__getJiraIssue"])
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "createJiraIssue", "--write", "make one"])
+        self.assertIn("mcp__claude_ai_Atlassian_MCP__createJiraIssue", calls[0][0])
+        rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="FAILED: no access")
+        self.assertEqual(rc, 1)
+        rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="y" * 9000)
+        self.assertIn("[cut: 1000 more characters", out)                         # never floods the chat
+        with self.assertRaises(SystemExit):
+            self.run_ask(["atlassian mcp", "--tools", "nope", "x"])
+
+    def test_auto_hook(self):
+        now = time.time()
+        moved = []
+        stubs = {"sessions": lambda: [{"id": "abc12345", "kind": "background"}], "job": lambda i: {},
+                 "why_not": lambda s, st: None, "queue_move": lambda i, to: moved.append((i, to)),
+                 "find": lambda ref, every: every[0]}
+        for name, f in stubs.items():
+            self.addCleanup(setattr, ca, name, getattr(ca, name))
+            setattr(ca, name, f)
+        bg = {"CLAUDE_JOB_DIR": "/x/jobs/abc12345"}
+        ca.save("claude", {"five_hour": w(92, now + 999)})
+        ca.save("claude2", {"five_hour": w(30, now + 999)})
+        self.assertIsNone(self.r.hook({}, 90, now))                              # terminal chat: never moved
+        self.assertIsNone(self.r.hook(bg, 95, now))                              # under the level
+        self.assertIn("Moving this chat to work", self.r.hook(bg, 90, now))
+        self.assertEqual(moved, [("abc12345", "claude2")])
+        self.assertIsNone(self.r.hook(bg, 90, now))                              # once per 30 minutes
+        ca.save("claude2", {"five_hour": w(85, now + 999)})
+        os.unlink(os.path.join(ca.STATE, "auto-moved-abc12345"))
+        self.assertIsNone(self.r.hook(bg, 90, now))                              # other one nearly full too
+
+    def test_auto_on_off_keeps_other_hooks(self):
+        p = os.path.join(self.tmp.name, "settings.json")
+        old, ca.SETTINGS = ca.SETTINGS, p
+        self.addCleanup(setattr, ca, "SETTINGS", old)
+        write(p, json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.r.auto(["on", "--at", "85"])
+        self.assertEqual(self.r.threshold(), 85)
+        self.assertEqual(len(read(p)["hooks"]["Stop"]), 2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.r.auto(["off"])
+        self.assertIsNone(self.r.threshold())
+        self.assertEqual(read(p)["hooks"]["Stop"][0]["hooks"][0]["command"], "mine.sh")
+
+    def test_start_uses_most_usage_left_and_opus(self):
+        ca.save("claude", {"five_hour": w(92, time.time() + 999)})
+        ca.save("claude2", {"five_hour": w(10, time.time() + 999)})
+        got = []
+        self.addCleanup(setattr, ca.os, "execve", ca.os.execve)
+        ca.os.execve = lambda exe, argv, env: got.append((argv[1:], env.get(ca.VAR)))
+        with contextlib.redirect_stderr(io.StringIO()):
+            ca.start_chat(["-c"])
+            ca.start_chat(["--model", "sonnet"])
+        self.assertEqual(got, [(["--model", "opus", "-c"], W2), (["--model", "sonnet"], W2)])
+
+
 if __name__ == "__main__":
     unittest.main()
