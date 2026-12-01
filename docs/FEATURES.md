@@ -24,7 +24,7 @@ Remove: `clam menubar off`.
 | Usage at a glance | A small icon, about as wide as the battery icon. |
 | What it shows | Picker in the panel: **Both accounts** (two thin bars, personal on top), **one account** (one bar), or **Numbers** (for example `48 74`). |
 | Which limit | Second picker: **Higher** (default: whichever of 5-hour and weekly is closest to blocking you, per account), **5-hour**, or **Weekly**. |
-| Colors | Plain under 60%, yellow from 60%, red from 85%. |
+| Colors | Bars: plain under 60%, yellow from 60%, red from 85%. Numbers: plain, red from 85% (readable on a light menu bar). |
 | Hover | The numbers per account and which limit they are. |
 | Click | Opens the panel; click again or anywhere else to close it. |
 
@@ -39,7 +39,7 @@ Remove: `clam menubar off`.
 | | New chat (speech bubble +) | Opens Terminal with `claude` or `claude2` in your home folder. |
 | | Log out (door icon) | Asks first, then logs out of that account only (same as `clam logout`). Other account keeps working. |
 | | Log in (person +) | Shown when not logged in. Opens Terminal with `clam login <account>` for the browser sign-in. |
-| | 5h and 7d bars | Use of the 5-hour and weekly limit, percent, and reset time. They grow in each time the panel opens. |
+| | 5h and 7d bars | Use of the 5-hour and weekly limit, percent, and reset time. Numbers are gray like the macOS Battery menu, red from 85%. They grow in each time the panel opens. |
 | | Chats | Click "N chats" to open the list of background chats on that account. Up to 6 show as a list, more scroll. |
 | Chat row | Copy | Click the row: copies `claude attach <ID>`; the ID turns into "Copied". |
 | | Move (arrows icon) | Moves the chat to the other account after asking (same as `clam switch <account> --session <ID>`). Spinner while moving; a notification with the result or the reason it did not move. |

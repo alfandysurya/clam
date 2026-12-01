@@ -213,9 +213,10 @@ struct UsageBar: View {
                 }
             }
             .frame(height: 6)
-            Text(w == nil ? "–" : "\(Int(p))%").font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
-                .foregroundStyle(w == nil ? Color.secondary : color(p)).frame(width: 34, alignment: .trailing)
-            Text(w.map { clock($0.resets_at) } ?? "new").font(.system(size: 10)).foregroundStyle(.tertiary).frame(width: 40, alignment: .trailing)
+            // Like the macOS Battery menu: plain gray numbers (readable in light mode), red only near the limit.
+            Text(w == nil ? "–" : "\(Int(p))%").font(.system(size: 12)).monospacedDigit()
+                .foregroundStyle(w != nil && p >= 85 ? Color.red : Color.secondary).frame(width: 36, alignment: .trailing)
+            Text(w.map { clock($0.resets_at) } ?? "new").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .help(w.map { "\(label == "5h" ? "5-hour" : "Weekly") limit: \(Int(p))% used, resets " +
@@ -394,7 +395,7 @@ final class App: NSObject, NSApplicationDelegate {
                 let p = a.use(lim)
                 t.append(NSAttributedString(string: (i > 0 ? " " : "") + "\(Int(p))", attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-                    .foregroundColor: p < 60 ? NSColor.labelColor : nsColor(p)]))
+                    .foregroundColor: p < 85 ? NSColor.labelColor : NSColor.systemRed]))   // yellow text is unreadable on a light menu bar
             }
             b.image = nil
             b.attributedTitle = t
