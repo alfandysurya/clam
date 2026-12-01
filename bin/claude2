@@ -1,0 +1,5 @@
+#!/bin/sh
+# Second Claude account. Only the login is separate (its own macOS Keychain item);
+# settings, skills, plugins, history and memory stay shared in ~/.claude.
+# CLAUDE_SECURESTORAGE_CONFIG_DIR is undocumented: run `claude-accounts doctor` after updates.
+CLAUDE_SECURESTORAGE_CONFIG_DIR="$HOME/.claude-account2" exec claude "$@"
