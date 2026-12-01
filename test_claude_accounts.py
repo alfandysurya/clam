@@ -710,6 +710,11 @@ class Route(Base):
         ca.save("claude2", {"five_hour": w(85, now + 999)})
         os.unlink(os.path.join(ca.STATE, "auto-moved-abc12345"))
         self.assertIsNone(self.r.hook(bg, 90, now))                              # other one nearly full too
+        ca.save("claude", {"five_hour": w(95, now + 999), "seven_day": w(40, now + 9e5)})
+        ca.save("claude2", {"five_hour": w(5, now + 999), "seven_day": w(30, now + 9e5)})
+        self.assertIsNone(self.r.hook(bg, 70, now, "7d"))                        # weekly only: 40% is under 70
+        ca.save("claude", {"five_hour": w(10, now + 999), "seven_day": w(72, now + 9e5)})
+        self.assertIn("72% of its weekly limit", self.r.hook(bg, 70, now, "7d"))
 
     def test_auto_on_off_keeps_other_hooks(self):
         p = os.path.join(self.tmp.name, "settings.json")
@@ -718,11 +723,14 @@ class Route(Base):
         write(p, json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]}}))
         with contextlib.redirect_stdout(io.StringIO()):
             self.r.auto(["on", "--at", "85"])
-        self.assertEqual(self.r.threshold(), 85)
+        self.assertEqual(self.r.setting(), (85, "higher"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.r.auto(["on", "--at", "70", "--limit", "7d"])
+        self.assertEqual(self.r.setting(), (70, "7d"))
         self.assertEqual(len(read(p)["hooks"]["Stop"]), 2)
         with contextlib.redirect_stdout(io.StringIO()):
             self.r.auto(["off"])
-        self.assertIsNone(self.r.threshold())
+        self.assertIsNone(self.r.setting())
         self.assertEqual(read(p)["hooks"]["Stop"][0]["hooks"][0]["command"], "mine.sh")
 
     def test_start_uses_most_usage_left_and_opus(self):

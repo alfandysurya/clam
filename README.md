@@ -148,7 +148,7 @@ for connector calls.
 | "what's in PROJ-1234?" (no Atlassian here) | `clam ask "atlassian mcp" --tools getJiraIssue "<plan>"` | Haiku runs it on the account that has Atlassian; only the answer comes back |
 | "which account has the calendar?" | `clam route` / `clam route google calendar` | every connector per account, and one connector's tools (read / change). No tokens |
 | | `clam start` | new chat with Opus on the account with the most usage left (`clam start -c`, `--model sonnet` pass through) |
-| | `clam auto on [--at 90]` / `clam auto off` | a background chat moves to the other account when its own reaches 90% |
+| | `clam auto on [--at 90] [--limit 7d]` / `clam auto off` | a background chat moves to the other account when its own reaches 90% (`--limit`: `higher` by default, or only `5h` or `7d`) |
 
 **Example**, in a personal chat (Atlassian is connected on work only):
 
@@ -181,7 +181,7 @@ left out. The calls in between and their raw data stay there; only the answer co
 - **Catalog:** `~/.claude/account-usage/route.json`, renewed in the background once a day (`clam route --refresh`).
 - **Log:** `~/.claude/account-usage/ask.log` keeps account, connector, tool count, time and tokens, never the content.
 
-**Which limit counts:** for every choice (`clam start`, `clam ask`, `clam auto`, "switch to the account with more
+**Which limit counts:** for every choice (`clam start`, `clam ask`, `clam auto` unless you give `--limit`, "switch to the account with more
 usage") the higher of the 5-hour and weekly use, so the one closest to blocking you. A window that has reset counts as
 0%; an account with no numbers yet as 50%.
 
@@ -190,7 +190,7 @@ when the other account is at least 10 points under the level, so it never moves 
 A connector on one account only fails when that account is at its limit. Reset times are not taken into account:
 92% on a 5-hour limit that resets in 10 minutes counts the same as 92% weekly.
 
-**Automatic move** (`clam auto on`) is a Stop hook: when a reply ends, it reads the saved usage numbers (no tokens).
+**Automatic move** (`clam auto on`; `clam auto on --at 70 --limit 7d` = at 70% of the weekly limit) is a Stop hook: when a reply ends, it reads the saved usage numbers (no tokens).
 It moves only background chats, at most once per chat per 30 minutes, and shows "clam: personal is at 92%. Moving this
 chat to work (35%)". Moving sends the whole chat to the other account once. Off by default.
 

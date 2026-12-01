@@ -303,24 +303,29 @@ def is_ours(entry):
                for h in (entry.get("hooks") or []) if isinstance(h, dict))
 
 
-def threshold():
-    """The level the automatic move is on at, or None when off."""
+LIMITS = {"higher": "the higher of 5-hour and weekly", "5h": "5-hour", "7d": "weekly"}
+
+
+def setting():
+    """(level, limit) the automatic move is on at, or None when off."""
     try:
         with open(ca.SETTINGS) as f:
             for e in (json.load(f).get("hooks") or {}).get(AUTO_EVENT, []):
                 for h in (e.get("hooks") or []) if is_ours(e) else []:
-                    return int(h["command"].split("auto hook")[1].split()[0])
+                    words = h["command"].split("auto hook")[1].split()
+                    return int(words[0]), words[1] if len(words) > 1 and words[1] in LIMITS else "higher"
     except (OSError, ValueError, AttributeError, IndexError, KeyError):
         pass
     return None
 
 
-def set_auto(at):
+def set_auto(at, limit="higher"):
     def change(d):
         hooks = d.setdefault("hooks", {})
         kept = [e for e in hooks.get(AUTO_EVENT, []) if not is_ours(e)]
         if at:
-            kept.append({"hooks": [{"type": "command", "timeout": 10, "command": ca.own_command("auto hook %d" % at)}]})
+            kept.append({"hooks": [{"type": "command", "timeout": 10,
+                                    "command": ca.own_command("auto hook %d %s" % (at, limit))}]})
         if kept:
             hooks[AUTO_EVENT] = kept
         else:
@@ -330,15 +335,24 @@ def set_auto(at):
     ca.edit_settings(change)
 
 
-def hook(env, at, now=None):
-    """Stop hook: when this background chat's account reached `at`% and the other has room, move the chat.
+def used(name, limit, now):
+    """Use of one account on `limit`: "higher" = closest to blocking, as everywhere else; a reset window = 0%."""
+    d = ca.load(name)
+    if limit == "higher":
+        return ca.usage_score(d, now)
+    w = ca.window((d or {}).get(dict(ca.WINDOWS)[limit]))
+    return 50 if not w else w["used_percentage"] if w["resets_at"] > now else 0
+
+
+def hook(env, at, now=None, limit="higher"):
+    """Stop hook: when this background chat's account reached `at`% on `limit` and the other has room, move the chat.
     Reads only saved usage numbers, so it uses no tokens. Once per chat per 30 minutes."""
     now = now or time.time()
     me, job_dir = ca.active(env), env.get("CLAUDE_JOB_DIR")
-    if not me or not job_dir or ca.usage_score(ca.load(me), now) < at:
+    if not me or not job_dir or used(me, limit, now) < at:
         return None
-    to = ca.pick("best", me, now)
-    if to == me or ca.usage_score(ca.load(to), now) > at - 10:
+    to = min((n for n, _, _ in ca.ACCOUNTS if n != me), key=lambda n: used(n, limit, now))
+    if used(to, limit, now) > at - 10:
         return None
     ident = os.path.basename(job_dir.rstrip("/"))
     stamp = os.path.join(ca.STATE, "auto-moved-" + ident)
@@ -350,42 +364,47 @@ def hook(env, at, now=None):
         s = ca.find(ident, ca.sessions())
     except SystemExit:
         return None
+    what = "" if limit == "higher" else " of its %s limit" % LIMITS[limit]
     bad = ca.why_not(s, ca.job(s["id"]))
     if bad:
-        return "clam: %s is at %d%%, but this chat was not moved: %s." % (ca.label_of(me), ca.usage_score(ca.load(me), now), bad)
+        return "clam: %s is at %d%%%s, but this chat was not moved: %s." % (ca.label_of(me), used(me, limit, now), what, bad)
     ca.queue_move(s["id"], to)
-    return ("clam: %s is at %d%%. Moving this chat to %s (%d%%): it closes for a few seconds, then open it again "
-            "from the session list." % (ca.label_of(me), ca.usage_score(ca.load(me), now), ca.label_of(to),
-                                        ca.usage_score(ca.load(to), now)))
+    return ("clam: %s is at %d%%%s. Moving this chat to %s (%d%%): it closes for a few seconds, then open it again "
+            "from the session list." % (ca.label_of(me), used(me, limit, now), what, ca.label_of(to), used(to, limit, now)))
 
 
 def auto(args):
     if args[:1] == ["hook"]:
         try:
-            msg = hook(os.environ, int(args[1]))
+            msg = hook(os.environ, int(args[1]), limit=args[2] if len(args) > 2 and args[2] in LIMITS else "higher")
         except Exception:   # a hook must never break the chat
             msg = None
         if msg:
             print(json.dumps({"systemMessage": msg}))
         return
     if args[:1] == ["refresh"]:   # install: point an existing hook at this folder
-        if threshold():
-            set_auto(threshold())
+        if setting():
+            set_auto(*setting())
         return
-    at = 90
+    at, limit = 90, "higher"
     if "--at" in args:
         at = int(args[args.index("--at") + 1])
         if not 50 <= at <= 99:
             sys.exit("--at must be between 50 and 99")
+    if "--limit" in args:
+        limit = args[args.index("--limit") + 1]
+        if limit not in LIMITS:
+            sys.exit("--limit must be higher, 5h or 7d")
     if args[:1] == ["on"]:
-        set_auto(at)
-        return print("On: a background chat moves to the other account when its account reaches %d%% and the other "
-                     "is under %d%%. Chats running directly in a terminal are not moved. Off: clam auto off" % (at, at - 10))
+        set_auto(at, limit)
+        return print("On: a background chat moves to the other account when its account reaches %d%% (%s) and the "
+                     "other is under %d%%. Chats running directly in a terminal are not moved. Off: clam auto off"
+                     % (at, LIMITS[limit], at - 10))
     if args[:1] == ["off"]:
         set_auto(None)
         return print("Off: chats stay on their account.")
-    t = threshold()
-    print("Automatic move: %s." % ("on at %d%%" % t if t else "off (clam auto on)"))
+    t = setting()
+    print("Automatic move: %s." % ("on at %d%% (%s)" % (t[0], LIMITS[t[1]]) if t else "off (clam auto on)"))
 
 
 def main(argv):

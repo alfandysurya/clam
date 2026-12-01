@@ -155,7 +155,7 @@ Use each account for what it has, with as few tokens as possible.
 | `clam route` | Which account has which connector, and how many tools. No tokens: Claude Code lists them and stops before any model call. Renewed in the background once a day; `--refresh` now. |
 | `clam route <connector>` | The login that has it (the one with more usage left first) and its tool names, split into read and change. |
 | `clam ask <connector> [--tools a,b] [--write] "<plan>"` | Runs the plan on the account that has the connector, with Haiku, and prints only the result plus one cost line. |
-| `clam auto on [--at 90]` / `off` | When a reply ends and this background chat's account is at 90% or more, and the other is under 80%, the chat moves there. Off by default. |
+| `clam auto on [--at 90] [--limit higher\|5h\|7d]` / `off` | When a reply ends and this background chat's account is at 90% or more, and the other is under 80%, the chat moves there. `--limit`: the higher of 5-hour and weekly (default), or only one of them; `--at` from 50 to 99. Off by default. |
 
 ### How `clam ask` keeps tokens low
 

@@ -17,7 +17,8 @@
   clam ask <connector> [--tools a,b] [--write] "<plan>"
                               run a plan with that connector on the account that has it, with a small model;
                               only the result comes back
-  clam auto on|off [--at 90]  move a background chat to the other account when its usage reaches 90%
+  clam auto on|off [--at 90] [--limit higher|5h|7d]
+                              move a background chat to the other account when its usage reaches 90%
   clam command work cw        your own command for an account (claude / claude2 stay); clam command: list them
   clam sync                   index chats and send/get notes with your other devices (= clam memory sync)
   clam rename work Acme       show an account under your own name (clam rename work: back to work)
