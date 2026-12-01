@@ -237,9 +237,12 @@ def bar(label, w, now):
         return "%s  new window" % label
     p = max(0, min(100, w["used_percentage"]))
     n = int(p / 10 + 0.5)
-    color = 32 if p < 60 else 33 if p < 85 else 31
+    # Same as the menu bar app: green, orange (256-color 208) from 60%, red from 85%; numbers gray, red from 85%.
+    color = "32" if p < 60 else "38;5;208" if p < 85 else "31"
+    num = "31" if p >= 85 else "2"
     when = time.strftime("%H:%M" if w["resets_at"] - now < 86400 else "%a %d", time.localtime(w["resets_at"]))
-    return "%s \033[%dm%s%s %3d%%\033[0m %-6s" % (label, color, "█" * n, "░" * (10 - n), p, when)
+    return "%s \033[%sm%s\033[0;2m%s\033[0m \033[%sm%3d%%\033[0m \033[2m%-6s\033[0m" % (
+        label, color, "█" * n, "░" * (10 - n), num, p, when)
 
 
 def line(name, label, d, is_active, now):

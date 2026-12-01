@@ -145,7 +145,7 @@ clam menubar off   # remove it
 - **Menu bar icon**, about as wide as the battery icon. Choose in the panel under "Menu bar": both accounts (two thin
   bars, personal on top), one account (one bar), or numbers (`48 74`). The second picker chooses the limit:
   "Higher" (default) shows, per account, whichever of 5-hour and weekly is closest to blocking you, so one account
-  can show its 5-hour use and the other its weekly use; or always "5-hour", or always "Weekly". Yellow from 60%,
+  can show its 5-hour use and the other its weekly use; or always "5-hour", or always "Weekly". Orange from 60%,
   red from 85%. Hover for the numbers and which limit they are.
 - **Click** it for the panel: a card per account with its 5-hour and weekly bars (they grow in when it opens), reset
   times, and its chats (click a chat to copy `claude attach <ID>`).
@@ -225,7 +225,7 @@ claude-mem has more: AI-written notes, meaning-based search, a viewer, other age
   claude  personal  5h ███░░░░░░░  33% 16:10   7d ░░░░░░░░░░   4% Tue 08  3m ago
 ```
 
-- `▶` marks the account of this session. Bars: green under 60%, yellow under 85%, red above.
+- `▶` marks the account of this session. Bars: green under 60%, orange under 85%, red above; numbers gray, red from 85%. Same colors as the menu bar app.
 - Active account: numbers from every reply (exact, no extra request). The line reruns every 30 s, so reset
   times and windows that have ended stay current.
 - All open sessions on this Mac share one cache, so a reply in any tab updates every tab.

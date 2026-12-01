@@ -11,24 +11,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.dont_write_bytecode = True
 import claude_accounts as ca
+ca.display_names = lambda: {}   # never this computer's own account names (clam rename)
 
 os.environ["TZ"] = "UTC"
 time.tzset()
 NOW = 1767690000   # 6 Jan 2026 09:00 UTC
 CW, RH, SIZE, LEFT, TOP, COLS = 8.4, 21, 14, 22, 66, 88
 BG = "#0d1117"
-COLORS = {"": "#e6edf3", "2": "#8b949e", "31": "#f85149", "32": "#3fb950", "33": "#d29922", "34": "#79c0ff", "35": "#d2a8ff"}
+COLORS = {"": "#e6edf3", "2": "#8b949e", "31": "#f85149", "32": "#3fb950", "33": "#d29922", "208": "#f0883e", "34": "#79c0ff", "35": "#d2a8ff"}
 P, W, DIM, OFF = "\033[34m", "\033[35m", "\033[2m", "\033[0m"
 
 
 def paint(x, y, text):
     """One line of terminal text with ANSI colors, as SVG. Fixed column widths whatever font the reader has."""
     out, color, bold = [], "", False
-    for part in re.split(r"(\033\[\d+m)", text):
-        code = re.fullmatch(r"\033\[(\d+)m", part)
+    for part in re.split(r"(\033\[[\d;]+m)", text):
+        code = re.fullmatch(r"\033\[([\d;]+)m", part)
         if code:
             c = code.group(1)
-            color, bold = ("", False) if c == "0" else (color, True) if c == "1" else (c, bold)
+            for c in ["208"] if c == "38;5;208" else c.split(";"):
+                color, bold = ("", False) if c == "0" else (color, True) if c == "1" else (c, bold)
             continue
         for run in re.findall(r"█+|░+|▶|●|[^█░▶●]+", part):
             w, fill = len(run) * CW, COLORS[color]
@@ -56,7 +58,7 @@ class Scene:
         """Show text from `at` to `until` (None: to the end of the loop). Without `row`, on the next free row."""
         if row is None:
             row, self.row = self.row, self.row + 1
-        plain = re.sub(r"\033\[\d+m", "", text)
+        plain = re.sub(r"\033\[[\d;]+m", "", text)
         assert len(plain) <= COLS, (len(plain), plain)
         self.rows = max(self.rows, row + 1)
         self.items.append((self.t if at is None else at, until, row, text, plain, typed))
@@ -149,7 +151,7 @@ def move():
 
 def bars():
     s = Scene("usage", "status line, at the bottom of every chat", "The usage bars of both accounts. The personal 5-hour bar "
-              "fills from green to yellow to red, then the chat moves to the work account, which has more usage left.")
+              "fills from green to orange to red, then the chat moves to the work account, which has more usage left.")
     steps = [(12, 30), (34, 32), (58, 35), (71, 37), (83, 39), (94, 41)]
     s.skip(4)
     a, b = s.row, s.row + 1
