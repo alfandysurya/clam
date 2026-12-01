@@ -1,15 +1,36 @@
 # claude-accounts
 
-Two Claude Code accounts on one Mac, with no `/login` back and forth.
+Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
 
-| Command | Account | Login stored in |
-|---|---|---|
-| `claude` | personal | Keychain item `Claude Code-credentials` |
-| `claude2` | work | Keychain item `Claude Code-credentials-<hash>` |
+## What it can do
 
-Only the login is separate. Settings, skills, plugins, MCP servers, history and memory stay shared in `~/.claude`.
-Based on the undocumented `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable
-([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)); checked with Claude Code 2.1.333 (macOS: login in the Keychain; Linux: in `~/.claude-account2/.credentials.json`).
+| # | Capability | In short | Say in a chat, or run |
+|---|---|---|---|
+| 1 | **Two logins at once** | `claude` is personal, `claude2` is work; both stay signed in | `claude`, `claude2` |
+| 2 | **Move a chat to the other account** | same chat, same name, same ID, no copy | "switch to work" |
+| 3 | **See usage of both accounts** | bars for the 5-hour and weekly limits at the bottom of every chat | always on; "which account am I on?" |
+| 4 | **Pick the account with more room** | moves the chat to the login with the most usage left | "switch to the account with more usage" |
+| 5 | **Know which chat uses which account** | one list of every background chat | "which chats are on work?" |
+| 6 | **Find past chats** | local search, separated by account | "what did we decide about X?" |
+| 7 | **Start new chats with notes** | short notes on the last 5 chats of the project; off until you turn it on | "turn memory on" |
+| 8 | **Check that it still works** | tests that the two logins are separate | `claude-accounts doctor` |
+
+## What is shared and what is separate
+
+| Shared by both accounts | Separate per account |
+|---|---|
+| settings, skills, plugins, hooks | login |
+| saved chats and memory files on disk | usage limits |
+| MCP servers set up on this computer | claude.ai connectors (Atlassian, Google, Notion, ...) |
+| | chat memory of this tool, unless you share a project |
+
+**The one rule to remember:** a chat keeps the login it started with. If a connector says "not connected", the chat
+may be on the wrong account: ask "which account am I on?", then "switch to work".
+
+Never done: reading, copying or printing login tokens. The login stays where Claude Code keeps it (macOS Keychain; on
+Linux `~/.claude-account2/.credentials.json`). It builds on the undocumented `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable
+([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)). Used on macOS with Claude Code 2.1.333; Linux is
+written for but not tested, Windows is not supported.
 
 ## Install on a device
 
@@ -27,7 +48,8 @@ Update: run `install.sh` again. Needs macOS or Linux, Claude Code, git and pytho
 `xcode-select --install`). Logins are per device: run `claude2 auth login` on each one.
 
 Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
-`claude-accounts uninstall` removes the commands, the status line and the usage cache. Logins stay.
+`claude-accounts uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
+and saved chats stay.
 
 ## Switch account
 
@@ -42,7 +64,7 @@ same ID. There is never a copy.
 | "move the Report chat to work" | `... switch work --session Report` | moves another background chat (ID or name) |
 | "which account am I on?" | `claude-accounts status` | `▶` marks this chat's login |
 | "which chats are on work?" | `claude-accounts list` | login of every background chat |
-| "new chat on work" | `claude2` | fresh chat |
+| "new chat on work" | `claude2`, or `claude2 --bg "<prompt>"` for the session list | fresh chat |
 
 - **Background chats** (session list): the chat closes for a few seconds, then open the same row again. A
   notification says when it is ready. `claude attach <ID>` needs a normal terminal; `!` inside a chat cannot do it.
@@ -109,13 +131,17 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - Concurrent sessions: atomic writes; one probe per account at a time (lock, stale after 2 min).
 - Probe failure, logout or 429: old numbers are kept and marked with their age; next try in 1 hour.
 - Bad or missing input, corrupt cache file, unknown login folder: the line still renders.
-- Cache files are `600` in a `700` folder and hold only percentages and reset times. No tokens are read.
+- Everything this tool stores is in `~/.claude/account-usage` (`700`): percentages and reset times, the memory index,
+  the log of moves, and the probe's own Claude config folders (account name and email, no login token).
 
 ## Limits
 
 - `CLAUDE_SECURESTORAGE_CONFIG_DIR` is undocumented. After a Claude Code update, run `claude-accounts doctor`:
   it fails if both commands use the same login.
-- Works only for sessions started from a terminal. The Claude desktop app uses its own login.
+- Works for chats in a terminal and in the session list. A new chat started from the session list is on personal
+  until you switch it. The Claude desktop app uses its own login.
+- Moving a chat between accounts was tested on background chats. `/exit` plus one command, for a chat running
+  directly in a terminal, was not tested in a real terminal.
 - Shared history: resuming a personal chat with `claude2` sends it to the work account, and the reverse.
 - `/logout` in either account can clear the shared account record. Use `claude auth login` / `claude2 auth login`
   when a login expires.
@@ -128,4 +154,4 @@ python3 -I test_claude_accounts.py -v
 python3 -I test_claude_memory.py -v
 ```
 
-A third account: add a row to `ACCOUNTS` in `claude_accounts.py` and a wrapper in `bin/`.
+Built for two accounts. A third needs code changes, not only a new row in `ACCOUNTS`.
