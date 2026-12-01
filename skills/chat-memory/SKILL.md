@@ -1,7 +1,7 @@
 ---
 name: chat-memory
 description: Find what happened in the user's past Claude Code chats on this Mac. Use for "what did we decide about X", "find the chat where", "did we already fix this", "continue from the other chat", "turn memory on/off", "share memory between accounts", "forget that chat".
-allowed-tools: Bash(clam memory search:*), Bash(clam memory show:*), Bash(clam memory recent:*), Bash(clam memory status:*)
+allowed-tools: Bash(clam memory search:*), Bash(clam memory show:*), Bash(clam memory recent:*), Bash(clam memory status:*), Bash(clam sync)
 ---
 
 # Chat memory
@@ -23,5 +23,6 @@ Only when the user asks for it, in their words, this turn:
 | turn memory on / off | `clam memory on` / `off` (notes in every new chat) |
 | share this project between accounts | `clam memory share`, after saying: both accounts will see all chats of this project |
 | stop sharing | `clam memory unshare` |
+| sync my chats now | `clam sync` |
 | sync with my other devices | `clam memory sync <private repo URL>` (the user makes the empty private repo first) |
 | forget a chat | `clam memory forget <ID>`, after confirming which chat; it cannot be undone |

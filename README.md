@@ -16,7 +16,12 @@
 | 6 | **Find past chats** | local search, separated by account; your other devices too, with sync | "what did we decide about X?" |
 | 7 | **Start new chats with notes** | short notes on the last 3 chats of the project; off until you turn it on | "turn memory on" |
 | 8 | **Check that it still works** | tests that the two logins are separate | `clam doctor` |
-| 9 | **Usage in the Mac menu bar** | both accounts' bars and chats, log in and out, without a chat open | `clam menubar` |
+| 9 | **Mac menu bar app** | usage of both accounts, move and start chats, log in and out, rename, health | `clam menubar` |
+| 10 | **Usage alerts** | notification at 85% and 95% of a limit, and when it resets | menu bar app |
+| 11 | **Sync chats between devices** | short notes through your own private GitHub repo | "sync my chats", `clam sync` |
+| 12 | **Your own names** | show an account as "Acme"; your own command such as `cw` | `clam rename`, `clam command` |
+
+**Every feature, command and option: [docs/FEATURES.md](docs/FEATURES.md).**
 
 ## Examples
 
@@ -77,8 +82,8 @@ may be on the wrong account: ask "which account am I on?", then "switch to work"
 
 Never done: reading, copying or printing login tokens. The login stays where Claude Code keeps it (macOS Keychain; on
 Linux `~/.claude-account2/.credentials.json`). It builds on the undocumented `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable
-([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)). Used on macOS with Claude Code 2.1.333; Linux is
-written for but not tested, Windows is not supported.
+([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)). Used on macOS with Claude Code 2.1.333. Linux and
+Windows (Git Bash, launchers instead of links) are written for but not tested; the menu bar app is macOS only.
 
 ## Install on a device
 
@@ -137,21 +142,41 @@ clam menubar       # build it, start it now and at every login
 clam menubar off   # remove it
 ```
 
-![Menu bar app: P 92% W 35% in the menu bar; the menu shows the 5-hour and weekly bars of both accounts and the chats on each](docs/menubar.png)
+![Menu bar panel: a card per account with animated 5-hour and weekly bars, chats, log out; sync button; menu bar choice](docs/menubar.png)
 
-- The menu bar shows, per account, the higher of the 5-hour and weekly use: `P` personal, `W` work. Yellow from
-  60%, red from 85%.
-- The menu shows both bars with reset times, how fresh the numbers are, and the chats on each account. Clicking a
-  chat copies `claude attach <ID>`.
-- It refreshes every 30 seconds and when you open it. Idle accounts are refreshed the same way as in the status line,
-  so the numbers stay current with no chat open.
-- Built on your Mac from `menubar/ClaudeAccounts.swift` (one file, about 200 lines) with `swiftc` from the Command
-  Line Tools, into `~/Applications/Clam.app`. It runs `clam status --json`; it has no network
-  access of its own and never reads a login. "Quit" in the menu keeps it closed until the next login.
-- **Log in / Log out** per account. Log in opens Terminal with `clam login <account>` (the browser sign-in needs
-  it). Log out asks first, then runs Claude Code's own logout for that account only. Same from a terminal:
-  `clam login work`, `clam logout work`. The app only checks that a login exists; it never reads one.
-- To move a chat, say "switch to work" in it.
+- **Menu bar icon**, about as wide as the battery icon. Choose in the panel under "Menu bar": both accounts (two thin
+  bars, personal on top), one account (one bar), or numbers (`48 74`). The second picker chooses the limit:
+  "Higher" (default) shows, per account, whichever of 5-hour and weekly is closest to blocking you, so one account
+  can show its 5-hour use and the other its weekly use; or always "5-hour", or always "Weekly". Yellow from 60%,
+  red from 85%. Hover for the numbers and which limit they are.
+- **Click** it for the panel: a card per account with its 5-hour and weekly bars (they grow in when it opens), reset
+  times, and its chats (click a chat to copy `claude attach <ID>`).
+- **On each card:** new-chat icon (opens Terminal with `claude` or `claude2`), log in / log out icon, and
+  double-click the name to rename it (same as `clam rename`).
+- **Move a chat:** the arrows icon in a chat's row moves it to the other account, after asking (same as
+  `clam switch <account> --session <ID>`). A notification says when it is done, or why not.
+- **Usage alerts:** a macOS notification when an account reaches 85% and 95% of a limit (once per window), and when
+  a limit that was above 85% resets.
+- **Health:** a seal at the top right is green when `clam doctor` passes, yellow or red otherwise (hover for the
+  reason). Checked when the panel opens, at most every 10 minutes.
+- **Sync chats** indexes this Mac's chats and sends/gets notes with your other devices (see Chat memory). Same as
+  `clam sync`, or say "sync my chats".
+- **Log in** opens Terminal with `clam login <account>` (the browser sign-in needs it). **Log out** asks first, then
+  runs Claude Code's own logout for that account only. The app only checks that a login exists; it never reads one.
+- Refreshes every 30 seconds and when opened; idle accounts are refreshed like in the status line.
+- Built on your Mac from `menubar/ClaudeAccounts.swift` (one SwiftUI file) with `swiftc` from the Command Line
+  Tools, into `~/Applications/Clam.app`. It runs `clam status --json`; no network access of its own.
+
+## Names and commands
+
+| Want | Run |
+|---|---|
+| Show an account under your own name (menu, status line, "switch to Acme") | `clam rename work Acme` (`clam rename work`: back) |
+| Your own command for an account | `clam command work cw`: `cw` starts Claude on work |
+| Remove it / list them | `clam command work` / `clam command` |
+
+`claude` and `claude2` always stay: the status line, skills and moves use them. An own command refuses names that are
+already commands on your computer.
 
 ## Chat memory
 

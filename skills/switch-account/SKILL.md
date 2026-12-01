@@ -16,6 +16,7 @@ A chat keeps its login. Connectors and limits come from it. `switch` MOVES the c
 | Move, then do their request | `clam switch work --then "<their words>"` |
 | Move another chat | `clam switch work --session <ID or name>` |
 | New chat | `clam switch work --new` |
+| Rename shown name / own command | `clam rename work <name>` / `clam command work <cmd>` |
 
 `claude2`, office, team = work. `claude`, my own = personal. No name = `other`.
 

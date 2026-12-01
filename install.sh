@@ -8,9 +8,12 @@ URL="${CLAUDE_ACCOUNTS_URL:-https://github.com/alfandysurya/clam.git}"
 DIR="${CLAUDE_ACCOUNTS_DIR:-$HOME/.local/share/clam}"
 [ -d "$DIR" ] || [ ! -d "$HOME/.local/share/claude-accounts/.git" ] || DIR=$HOME/.local/share/claude-accounts   # earlier name
 
-PY=$(command -v python3 || true)
-if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
-  echo "python3 (3.6 or newer) is required. On macOS: xcode-select --install" >&2; exit 1
+PY=
+for p in python3 python py; do   # Windows (Git Bash): python3 may be a Microsoft Store stub that does not run
+  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then PY=$(command -v "$p"); break; fi
+done
+if [ -z "$PY" ]; then
+  echo "python3 (3.6 or newer) is required. macOS: xcode-select --install. Windows: python.org installer" >&2; exit 1
 fi
 
 HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)

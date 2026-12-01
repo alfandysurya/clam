@@ -1,4 +1,5 @@
 """Run: python3 -I test_claude_accounts.py -v"""
+import contextlib
 import io
 import json
 import os
@@ -513,6 +514,27 @@ class Move(Base):
         self.assertEqual(d["chats"], [{"id": self.ID, "name": "My chat", "account": "personal"}])
         self.assertIn(work["logged_in"], (True, False))
 
+    def test_windows_launchers_and_skill_copies(self):
+        for name, val in (("BIN", os.path.join(self.root, "winbin")), ("SKILLS", os.path.join(self.root, "winskills"))):
+            self.addCleanup(setattr, ca, name, getattr(ca, name))
+            setattr(ca, name, val)
+        os.makedirs(ca.BIN), os.makedirs(ca.SKILLS)
+        ca.windows_install()
+        ca.windows_install()                                         # again: updates its own files
+        with open(os.path.join(ca.BIN, "claude2.cmd")) as f:
+            cmd = f.read()
+        with open(os.path.join(ca.BIN, "claude2")) as f:
+            sh = f.read()
+        self.assertIn('@set "%s=%s"' % (ca.VAR, W2), cmd)             # same login folder text in both launchers
+        self.assertIn("%s='%s' exec claude" % (ca.VAR, W2), sh)
+        self.assertTrue(os.path.isfile(os.path.join(ca.SKILLS, "switch-account", "SKILL.md")))
+        write(os.path.join(ca.BIN, "clam.cmd"), "someone else's")
+        with self.assertRaises(SystemExit):
+            ca.windows_install()
+        os.unlink(os.path.join(ca.BIN, "clam.cmd"))
+        for n in os.listdir(ca.BIN):
+            self.assertTrue(ca.ours_file(os.path.join(ca.BIN, n)))
+
     def test_install_replaces_its_own_broken_link(self):
         dst = os.path.join(self.root, "link")
         os.symlink("/moved/away/bin/claude2", dst)
@@ -533,6 +555,45 @@ class Move(Base):
         self.assertEqual(self.calls()[-1][:2], [["auth", "logout"], W2])
         with self.assertRaises(SystemExit):
             ca.main(["", "logout"])
+
+    def test_rename_shows_own_name_everywhere(self):
+        os.makedirs(ca.STATE, exist_ok=True)
+        self.run_rename = lambda *a: ca.rename(list(a))
+        with contextlib.redirect_stdout(io.StringIO()):
+            ca.rename(["work", "Acme"])
+        self.assertEqual(ca.label_of("claude2"), "Acme")
+        self.assertEqual(ca.pick("acme", "claude", 0), "claude2")
+        self.assertEqual(ca.pick("work", "claude", 0), "claude2")     # old word still works
+        self.assertIn("Acme", ca.line("claude2", "work", {}, False, 0))
+        self.assertEqual(json.loads(ca.snapshot(0, probes=False))["accounts"][1]["display"], "Acme")
+        for bad in (["personal", "Acme"], ["personal", "work"], ["work", "best"], ["work", "a/b"]):
+            with self.assertRaises(SystemExit):
+                ca.rename(bad)
+        with contextlib.redirect_stdout(io.StringIO()):
+            ca.rename(["claude2"])
+        self.assertEqual(ca.label_of("claude2"), "work")
+
+    def test_own_command_for_an_account(self):
+        for name, val in (("BIN", os.path.join(self.root, "ownbin")),):
+            self.addCleanup(setattr, ca, name, getattr(ca, name))
+            setattr(ca, name, val)
+        os.makedirs(ca.STATE, exist_ok=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            ca.own_commands(["work", "cw"])
+            ca.own_commands(["work", "cwork"])                      # replaces cw
+            ca.own_commands(["personal", "cpers"])
+        self.assertFalse(os.path.exists(os.path.join(ca.BIN, "cw")))
+        with open(os.path.join(ca.BIN, "cwork")) as f:
+            self.assertIn("%s='%s' exec claude" % (ca.VAR, W2), f.read())
+        with open(os.path.join(ca.BIN, "cpers")) as f:
+            self.assertIn("unset %s; exec claude" % ca.VAR, f.read())   # personal = default login
+        for bad in (["work", "claude"], ["work", "Bad Name"], ["work", "ls"]):
+            with self.assertRaises(SystemExit):
+                ca.own_commands(bad)
+        with contextlib.redirect_stdout(io.StringIO()):
+            ca.own_commands(["work"])
+        self.assertFalse(os.path.exists(os.path.join(ca.BIN, "cwork")))
+        self.assertEqual(ca.label_of("claude2"), "work")            # own commands are not display names
 
     def test_list_shows_login(self):
         self.assertIn("personal  %s  My chat" % self.ID, ca.listing())

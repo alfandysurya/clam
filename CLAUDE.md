@@ -22,6 +22,15 @@ clam = Claude account management (earlier name: claude-accounts). When the user 
 4. Tell the user to restart open Claude sessions to see the status line and load the `switch-account` skill
    ("switch to work", "which account am I on?").
 
+Windows (written for, not yet tested on a real Windows PC):
+- Needs Git for Windows (Claude Code needs it anyway) and Python 3 from python.org. Run the install commands above
+  in Git Bash. Install writes `claude2`, `clam` launchers (plus `.cmd` for Command Prompt and PowerShell) into
+  `%USERPROFILE%\.local\bin`, and copies the skills; if it prints a PowerShell line for PATH, run it with consent.
+- Then `claude2 auth login`, `clam doctor`. If "logins are separate" fails, the second login does not work on
+  Windows: say so, do not work around it. Run both test files; fix Windows-only failures in this repo.
+- Not on Windows: the menu bar app. Moving chats needs Claude Code background sessions on Windows; check with
+  `clam list` first.
+
 Chat memory sync between devices: only when the user asks, run `clam memory sync <their private repo URL>` on
 the new device. It refuses public repos; never work around that.
 

@@ -5,16 +5,19 @@
   claude            personal account (default login)
   claude2           work account (own Keychain login, everything else shared)
 
-  clam install     link claude2, set the status line
-  clam uninstall   undo install (logins and ~/.claude stay)
-  clam doctor      check that the two logins are still separate
-  clam status      which account this session uses, usage of both
-  clam list        every background chat and the login it uses
+  clam install                link claude2, set the status line
+  clam uninstall              undo install (logins and ~/.claude stay)
+  clam doctor                 check that the two logins are still separate
+  clam status                 which account this session uses, usage of both
+  clam list                   every background chat and the login it uses
   clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
                               move this chat (or another) to the other login: same chat, same ID, no copy
+  clam command work cw        your own command for an account (claude / claude2 stay); clam command: list them
+  clam sync                   index chats and send/get notes with your other devices (= clam memory sync)
+  clam rename work Acme   show an account under your own name (clam rename work: back to work)
   clam login|logout work      log in to an account (in a normal terminal), or log out of it
-  clam menubar     usage and chats of both accounts in the macOS menu bar (menubar off: remove)
-  clam memory      search past chats, or give new chats notes from them (see: memory help)
+  clam menubar                usage and chats of both accounts in the macOS menu bar (menubar off: remove)
+  clam memory                 search past chats, or give new chats notes from them (see: memory help)
 
 Usage numbers:
   - active account: `rate_limits` from every reply (exact, no extra request)
@@ -242,7 +245,7 @@ def bar(label, w, now):
 def line(name, label, d, is_active, now):
     age = now - d.get("updated_at", 0) if d.get("updated_at") else None
     fresh = "no data yet" if age is None else "live" if age < LIVE_FOR else ago(int(age)) + " ago"
-    head = "%s %-7s %-8s" % ("▶" if is_active else " ", name, label)
+    head = "%s %-7s %-8s" % ("▶" if is_active else " ", name, display_names().get(name) or label)
     head = ("\033[1m%s\033[0m" if is_active else "\033[2m%s\033[0m") % head
     return "%s  %s  %s  \033[2m%s\033[0m" % (head, bar("5h", window(d.get("five_hour")), now),
                                               bar("7d", window(d.get("seven_day")), now), fresh)
@@ -291,7 +294,7 @@ def pick(target, me, now, loads=None):
     loads = loads or load
     names = {}
     for n, label, _ in ACCOUNTS:
-        names[n] = names[label] = n
+        names[n] = names[label] = names[label_of(n).lower()] = n
     target = (target or "other").lower()
     if target == "other":
         return next(n for n, _, _ in ACCOUNTS if n != me)
@@ -354,7 +357,37 @@ def find(ref, all_sessions):
 
 
 def label_of(name):
-    return dict((n, l) for n, l, _ in ACCOUNTS).get(name, "unknown")
+    """Name shown for an account: the one set with `clam rename`, else personal / work."""
+    return display_names().get(name) or dict((n, l) for n, l, _ in ACCOUNTS).get(name, "unknown")
+
+
+def display_names():
+    try:
+        with open(os.path.join(STATE, "names.json")) as f:
+            d = json.load(f)
+        return {k: v if k == "_commands" else str(v) for k, v in d.items() if v} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_names(d):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(os.path.join(STATE, "names.json"), "w") as f:
+        json.dump(d, f)
+
+
+def rename(args):
+    """`clam rename work Acme`: show work as Acme. `clam rename work`: back to work."""
+    if not args:
+        sys.exit("use: clam rename work|personal [new name]")
+    name, new = pick(args[0], None, time.time()), " ".join(args[1:]).strip()
+    taken = {"other", "best"} | {x.lower() for n, l, _ in ACCOUNTS if n != name for x in (n, l, label_of(n))}
+    if new.lower() in taken or len(new) > 20 or not re.fullmatch(r"[\w .-]*", new):
+        sys.exit("%r cannot be used: up to 20 letters, digits, spaces, . or -, and not another account's name" % new)
+    d = display_names()
+    d.pop(name, None) if not new else d.__setitem__(name, new)
+    save_names(d)
+    print("%s (%s) is now shown as %s." % (dict((n, l) for n, l, _ in ACCOUNTS)[name], name, label_of(name)))
 
 
 def options(st, name):
@@ -482,7 +515,10 @@ def move(ident, to, prompt=None):
                 os.rmdir(os.path.join(home, f))
             os.rename(os.path.join(hold, f), os.path.join(home, f))
             if home != me_dir:   # new ID: the old paths must keep working
-                os.symlink(os.path.join(home, f), os.path.join(me_dir, f))
+                try:
+                    os.symlink(os.path.join(home, f), os.path.join(me_dir, f))
+                except OSError:   # Windows without the right to make links: the files are at the new path only
+                    pass
     if not removed:
         cli(["--bg", "--resume", s["sessionId"]], cwd=folder_of(s, st))   # no flags: wakes it as it was
         shutil.rmtree(hold)
@@ -599,14 +635,20 @@ def snapshot(now, probes=True):
         d = load(name)
         if probes and should_probe(d, now):
             spawn_probe(name, now)
-        a = {"name": name, "label": label, "updated_at": d.get("updated_at"), "logged_in": logged_in(folder)}
+        a = {"name": name, "label": label, "display": label_of(name), "updated_at": d.get("updated_at"), "logged_in": logged_in(folder)}
         for _, k in WINDOWS:
             w = window(d.get(k))
             a[k] = w if w and w["resets_at"] > now else None
         accounts.append(a)
-    chats = [{"id": s["id"], "name": s.get("name") or "", "account": label_of(job_account(job(s["id"])))}
+    labels = dict((n, l) for n, l, _ in ACCOUNTS)
+    chats = [{"id": s["id"], "name": s.get("name") or "", "account": labels.get(job_account(job(s["id"])), "unknown")}
              for s in sessions()]
-    return json.dumps({"now": now, "accounts": accounts, "chats": chats})
+    try:
+        synced = os.path.getmtime(os.path.join(STATE, "synced"))
+    except OSError:
+        synced = None
+    return json.dumps({"now": now, "accounts": accounts, "chats": chats,
+                       "sync": {"on": os.path.isdir(os.path.join(STATE, "sync")), "at": synced}})
 
 
 def logged_in(folder):
@@ -627,7 +669,7 @@ def auth(action, target):
     exe = shutil.which("claude") or os.path.join(BIN, "claude")
     if action == "login":
         print("Log in to %s (%s). Sign in with the %s account in the browser." % (label_of(name), name, label_of(name)))
-        os.execve(exe, [exe, "auth", "login"], env)
+        return subprocess.call([exe, "auth", "login"], env=env)
     r = subprocess.run([exe, "auth", "logout"], env=env, capture_output=True, text=True)
     print("Logged out of %s." % label_of(name) if r.returncode == 0 else "Logout failed: " + (r.stdout + r.stderr).strip())
     return r.returncode
@@ -667,7 +709,9 @@ def menubar(on):
     os.makedirs(os.path.dirname(AGENT), exist_ok=True)
     with open(AGENT, "wb") as f:   # starts at login; "Quit" in the menu stays quit until the next login
         plistlib.dump({"Label": "local.clam.menubar", "ProgramArguments": [exe], "RunAtLoad": True,
-                       "KeepAlive": {"SuccessfulExit": False}, "ProcessType": "Interactive"}, f)
+                       "KeepAlive": {"SuccessfulExit": False}, "ProcessType": "Interactive",
+                       "EnvironmentVariables": {"PATH": os.pathsep.join([BIN, "/opt/homebrew/bin", "/usr/local/bin",
+                                                                         "/usr/bin", "/bin", "/usr/sbin", "/sbin"])}}, f)
     r = subprocess.run(["launchctl", "bootstrap", gui, AGENT], capture_output=True, text=True)
     if r.returncode:
         sys.exit("built %s, but it did not start: %s" % (APP, r.stderr.strip()))
@@ -681,13 +725,17 @@ def keychain_service(folder):
     return "Claude Code-credentials" + ("-" + hashlib.sha256(folder.encode()).hexdigest()[:8] if folder else "")
 
 
-def doctor():
-    bad = 0
+def doctor(as_json=False):
+    """Checks that the logins are separate. as_json: {"ok": ..., "problems": [...]} for the menu bar app."""
+    bad, problems = 0, []
 
     def say(ok, msg):
         nonlocal bad
         bad += ok == "FAIL"
-        print("%-4s %s" % (ok, msg))
+        if ok != "OK":
+            problems.append("%s %s" % (ok, msg))
+        if not as_json:
+            print("%-4s %s" % (ok, msg))
 
     for k in OVERRIDES:
         if os.environ.get(k) is not None:
@@ -696,7 +744,7 @@ def doctor():
     orgs = {}
     for name, label, folder in ACCOUNTS:
         try:
-            r = subprocess.run([name, "auth", "status"], env=env, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([shutil.which(name) or os.path.join(BIN, name), "auth", "status"], env=env, capture_output=True, text=True, timeout=60)
             s = json.loads(r.stdout)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             say("FAIL", "%s auth status: %s" % (name, e))
@@ -713,7 +761,7 @@ def doctor():
                                                                       "present" if found else "missing"))
             if os.path.exists(plain):
                 say("WARN", "plaintext login file %s exists (Keychain was not used)" % plain)
-        elif os.path.exists(plain):   # Linux keeps the login in this file by design
+        elif os.path.exists(plain) and os.name != "nt":   # Linux keeps the login in this file by design
             mode = os.stat(plain).st_mode & 0o777
             say("OK" if mode & 0o077 == 0 else "FAIL", "%s login file %s, mode %o" % (name, plain, mode))
     vals = [v for v in orgs.values() if v]
@@ -732,6 +780,8 @@ def doctor():
     for d in sorted(os.listdir(STATE)) if os.path.isdir(STATE) else []:
         if d.startswith("moving-"):
             say("FAIL", "a move was cut off; its files are in %s" % os.path.join(STATE, d))
+    if as_json:
+        return print(json.dumps({"ok": not bad, "problems": problems}))
     print("Use the status line for usage. Built-in /usage shares one cache across both accounts.")
     return 1 if bad else 0
 
@@ -792,7 +842,7 @@ def set_statusline(value, force=False):
 
 
 def own_command(args=""):
-    return ("%s -I %s %s" % (status_python(), shlex.quote(os.path.join(REPO, "claude_accounts.py")), args)).strip()
+    return ("%s -I %s %s" % (shlex.quote(status_python()), shlex.quote(os.path.join(REPO, "claude_accounts.py")), args)).strip()
 
 
 def status_python():
@@ -815,11 +865,14 @@ def install(force=False):
         if folder:
             os.makedirs(folder, mode=0o700, exist_ok=True)
     os.makedirs(BIN, exist_ok=True)
-    for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
-        link(os.path.join(REPO, "bin", name), os.path.join(BIN, name))
     os.makedirs(SKILLS, exist_ok=True)
-    for name in os.listdir(os.path.join(REPO, "skills")):
-        link(os.path.join(REPO, "skills", name), os.path.join(SKILLS, name))
+    if os.name == "nt":
+        windows_install()
+    else:
+        for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
+            link(os.path.join(REPO, "bin", name), os.path.join(BIN, name))
+        for name in os.listdir(os.path.join(REPO, "skills")):
+            link(os.path.join(REPO, "skills", name), os.path.join(SKILLS, name))
     try:   # memory notes on: point the hook at this folder too
         on = "memory hook" in open(SETTINGS).read()
     except OSError:
@@ -829,24 +882,114 @@ def install(force=False):
     old = os.path.join(HOME, ".claude", "statusline-accounts.py")   # earlier one-file version
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
-    if BIN not in os.environ.get("PATH", "").split(":"):
+    if os.name == "nt" and BIN not in os.environ.get("PATH", "").split(os.pathsep):
+        print("%s is not on PATH. In PowerShell, run this once, then open a new terminal:\n  [Environment]::SetEnvironment"
+              "Variable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';%s', 'User')" % (BIN, BIN))
+    elif BIN not in os.environ.get("PATH", "").split(os.pathsep):
         rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
         print("%s is not on PATH. Add this line to %s, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\""
               % (BIN, rc))
     print("Installed. Restart open Claude sessions, then run: clam doctor")
 
 
+MARK = "made by clam"
+
+
+def launchers(account, name=None):
+    """Launcher files for an account's command: {file name: text}. Git Bash / macOS / Linux, plus .cmd on Windows."""
+    folder = dict((n, f) for n, _, f in ACCOUNTS)[account]
+    name = name or account
+    env_sh = "%s='%s' " % (VAR, folder) if folder else "unset %s; " % VAR
+    out = {name: "#!/bin/sh\n# %s\n%sexec claude \"$@\"\n" % (MARK, env_sh)}
+    if os.name == "nt":
+        out[name + ".cmd"] = "@rem %s\r\n@set \"%s=%s\"\r\n@claude %%*\r\n" % (MARK, VAR, folder)
+    return out
+
+
+def own_commands(args):
+    """`clam command work cw`: `cw` starts Claude on work. `clam command work`: remove it. claude / claude2 stay."""
+    if not args:
+        names = display_names().get("_commands", {})
+        return print("\n".join("%s  %s" % (c, label_of(a)) for c, a in sorted(names.items())) or "No own commands yet.")
+    account, new = pick(args[0], None, time.time()), (args[1] if len(args) > 1 else "")
+    d = display_names()
+    cmds = d.get("_commands") if isinstance(d.get("_commands"), dict) else {}
+    for c, a in list(cmds.items()):   # an account has one own command at a time
+        if a == account:
+            for f in (c, c + ".cmd"):
+                p = os.path.join(BIN, f)
+                if os.path.lexists(p) and ours_file(p):
+                    os.unlink(p)
+            del cmds[c]
+    if new:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,29}", new) or new in ("claude", "clam", "claude-accounts") + tuple(
+                n for n, _, _ in ACCOUNTS):
+            sys.exit("%r cannot be used: lower-case letters, digits and -, not claude, claude2 or clam" % new)
+        found = shutil.which(new)
+        if found and not ours_file(found):
+            sys.exit("%r is already a command on this computer (%s): pick another name" % (new, found))
+        os.makedirs(BIN, exist_ok=True)
+        for f, text in launchers(account, new).items():
+            p = os.path.join(BIN, f)
+            with open(p, "w", newline="") as fh:
+                fh.write(text)
+            os.chmod(p, 0o755)
+        cmds[new] = account
+    d["_commands"] = cmds
+    save_names(d)
+    print(("`%s` now starts Claude on %s. `%s` still works too." % (new, label_of(account), account)) if new
+          else "Own command for %s removed." % label_of(account))
+
+
+def windows_install():
+    """Windows: symlinks need admin rights, so small launchers (Command Prompt and Git Bash) and copies of the skills.
+    The login folder is written as one fixed text into every launcher: a different spelling would be a different login."""
+    py = status_python()
+    for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
+        folder = dict((n, f) for n, _, f in ACCOUNTS).get(name)
+        if folder:
+            sh = "#!/bin/sh\n# %s\n%s='%s' exec claude \"$@\"\n" % (MARK, VAR, folder)
+            cmd = "@rem %s\r\n@set \"%s=%s\"\r\n@claude %%*\r\n" % (MARK, VAR, folder)
+        else:
+            sh = "#!/bin/sh\n# %s\nexec '%s' -I '%s' \"$@\"\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
+            cmd = "@rem %s\r\n@\"%s\" -I \"%s\" %%*\r\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
+        for path, text in ((os.path.join(BIN, name), sh), (os.path.join(BIN, name + ".cmd"), cmd)):
+            if os.path.exists(path) and not ours_file(path):
+                sys.exit("refusing to replace %s: not made by this repo" % path)
+            with open(path, "w", newline="") as f:
+                f.write(text)
+    for name in os.listdir(os.path.join(REPO, "skills")):
+        dst = os.path.join(SKILLS, name)
+        if os.path.exists(dst) and not os.path.exists(os.path.join(dst, "." + MARK.replace(" ", "-"))):
+            sys.exit("refusing to replace %s: not made by this repo" % dst)
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(os.path.join(REPO, "skills", name), dst)
+        open(os.path.join(dst, "." + MARK.replace(" ", "-")), "w").close()
+
+
+def ours_file(path):
+    if os.path.islink(path):
+        return os.path.realpath(path).startswith(REPO)
+    try:
+        with open(path, errors="replace") as f:
+            return MARK in f.read(4096)
+    except OSError:
+        return False
+
+
 def uninstall():
     if any(d.startswith("moving-") for d in (os.listdir(STATE) if os.path.isdir(STATE) else [])):
         sys.exit("a move was cut off and its files are still in %s: keep or remove them first" % STATE)
     for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
-        p = os.path.join(BIN, name)
-        if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
-            os.unlink(p)
+        for p in (os.path.join(BIN, name), os.path.join(BIN, name + ".cmd")):
+            if os.path.lexists(p) and ours_file(p):
+                os.unlink(p)
     for name in os.listdir(os.path.join(REPO, "skills")):
         p = os.path.join(SKILLS, name)
         if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
             os.unlink(p)
+        elif os.path.exists(os.path.join(p, "." + MARK.replace(" ", "-"))):
+            shutil.rmtree(p)
     set_statusline(None)
     if os.path.exists(AGENT) or os.path.exists(APP):
         menubar(False)
@@ -858,6 +1001,8 @@ def uninstall():
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "sync":   # short for memory sync
+        argv, cmd = ["", "memory", "sync"] + argv[2:], "memory"
     if cmd == "probe":
         return probe(argv[2], argv[3])
     if cmd == "switch":
@@ -878,12 +1023,16 @@ def main(argv):
         return moved_notice(argv[2], ok, msg, name)
     if cmd == "status":
         return print(snapshot(time.time()) if "--json" in argv else status(time.time()))
+    if cmd == "command":
+        return own_commands(argv[2:])
+    if cmd == "rename":
+        return rename(argv[2:])
     if cmd in ("login", "logout"):
         return auth(cmd, argv[2] if len(argv) > 2 else None)
     if cmd == "menubar":
         return menubar("off" not in argv)
     if cmd == "doctor":
-        return doctor()
+        return doctor("--json" in argv)
     if cmd == "install":
         return install("--force" in argv)
     if cmd == "uninstall":

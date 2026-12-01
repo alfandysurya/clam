@@ -1,0 +1,184 @@
+# clam: every feature
+
+clam (Claude account management) runs two Claude Code accounts on one computer: `claude` is personal, `claude2` is
+work. This page lists everything it does, in three places: the menu bar app, the `clam` command, and what you can
+say in a chat. "work" and "personal" below also accept your own names from `clam rename`.
+
+- [Menu bar app](#menu-bar-app-macos)
+- [Command line](#command-line)
+- [In a chat](#in-a-chat)
+- [Status line](#status-line)
+- [What clam stores](#what-clam-stores)
+
+## Menu bar app (macOS)
+
+Install: `clam menubar` builds `~/Applications/Clam.app` on your Mac and starts it now and at every login.
+Remove: `clam menubar off`.
+
+![Menu bar panel](menubar.png)
+
+### Icon
+
+| Feature | How it works |
+|---|---|
+| Usage at a glance | A small icon, about as wide as the battery icon. |
+| What it shows | Picker in the panel: **Both accounts** (two thin bars, personal on top), **one account** (one bar), or **Numbers** (for example `48 74`). |
+| Which limit | Second picker: **Higher** (default: whichever of 5-hour and weekly is closest to blocking you, per account), **5-hour**, or **Weekly**. |
+| Colors | Plain under 60%, yellow from 60%, red from 85%. |
+| Hover | The numbers per account and which limit they are. |
+| Click | Opens the panel; click again or anywhere else to close it. |
+
+### Panel
+
+| Part | Feature | How it works |
+|---|---|---|
+| Header | Health | Green seal: `clam doctor` passes. Yellow or red: a problem, hover for the reason. Checked when the panel opens, at most every 10 minutes. |
+| Account card | Status dot | Color of that account's highest use; gray when not logged in. |
+| | Name | Double-click to rename it, Enter to save, Esc to cancel (same as `clam rename`). |
+| | Freshness | `live`, or how old the numbers are, or `not logged in`. |
+| | New chat (speech bubble +) | Opens Terminal with `claude` or `claude2` in your home folder. |
+| | Log out (door icon) | Asks first, then logs out of that account only (same as `clam logout`). Other account keeps working. |
+| | Log in (person +) | Shown when not logged in. Opens Terminal with `clam login <account>` for the browser sign-in. |
+| | 5h and 7d bars | Use of the 5-hour and weekly limit, percent, and reset time. They grow in each time the panel opens. |
+| | Chats | Click "N chats" to open the list of background chats on that account. Up to 6 show as a list, more scroll. |
+| Chat row | Copy | Click the row: copies `claude attach <ID>`; the ID turns into "Copied". |
+| | Move (arrows icon) | Moves the chat to the other account after asking (same as `clam switch <account> --session <ID>`). Spinner while moving; a notification with the result or the reason it did not move. |
+| Sync row | Sync chats | Indexes this Mac's chats and sends/gets notes with your other devices (same as `clam sync`). The icon spins while it runs; shows when it last synced. Gray when sync is not set up. |
+| Bottom row | Menu bar pickers | What the icon shows, and which limit (see Icon). Remembered. |
+| | Quit (power icon) | Closes the app until your next login. |
+
+### Notifications
+
+| When | Says |
+|---|---|
+| An account reaches 85% or 95% of its 5-hour or weekly limit | "Acme: weekly limit at 87%", with the reset time. Once per threshold per window. |
+| A limit that was above 85% resets | "Acme: 5-hour limit reset". |
+| A move from the panel finishes | The result, or why it did not move. |
+
+### In the background
+
+- Refreshes every 30 seconds and when the panel opens. An idle account is refreshed like the status line does it, so
+  numbers stay current with no chat open.
+- Runs only `clam` commands; no network access of its own. Checks that a login exists; never reads one.
+
+## Command line
+
+`clam` (old name `claude-accounts`, still works). `clam --help` and `clam switch --help` print short help.
+
+### Accounts and logins
+
+| Command | Does |
+|---|---|
+| `claude` | Claude Code on personal (your default login). |
+| `claude2` | Claude Code on work (its own login; settings, skills and chats are shared). |
+| `clam login work` | Log in to an account, in a normal terminal (opens the browser). |
+| `clam logout work` | Log out of that account only. |
+| `clam rename work Acme` | Show work as "Acme" in the menu bar, status line and messages; "switch to Acme" works too. `clam rename work` goes back. Up to 20 letters, digits or spaces; not another account's name, `other` or `best`. |
+| `clam command work cw` | Your own command: `cw` starts Claude on work. One per account; a new one replaces it. `clam command work` removes it, `clam command` lists them. Refuses names that already exist on your computer. `claude` and `claude2` always stay. |
+
+### Usage and chats
+
+| Command | Does |
+|---|---|
+| `clam status` | Usage of both accounts; `▶` marks the account of the chat you run it in. |
+| `clam status --json` | The same, plus every background chat and sync state, as JSON (what the menu bar app reads). |
+| `clam list` | Every background chat and the account it runs on. |
+
+### Move a chat
+
+`clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]`
+
+| Option | Does |
+|---|---|
+| `work`, `personal`, your own name | The account to move to. |
+| `other` (default) | The account the chat is not on. |
+| `best` | The account with the most usage left. |
+| `--session X` | Move another background chat (ID or name) instead of this one. |
+| `--then "PROMPT"` | After the move, the chat carries on with PROMPT. |
+| `--new` | A new chat on that account instead of a move; prints the command to run (with PROMPT as first message). |
+
+- Same chat, name and history; never a copy. Inside a chat, the move happens when the reply ends: the chat closes for
+  a few seconds, then open it again from the session list.
+- A chat in a git worktree keeps its worktree, files and uncommitted changes.
+- A chat cleared with `/clear` gets a new ID; old paths to its temp files keep working.
+- Refused, with the reason: a busy chat, or one with a background task running.
+- A chat running directly in a terminal: type `/exit`, then run the command it prints.
+- Results are logged in `~/.claude/account-usage/moves.log`.
+
+### Chat memory
+
+| Command | Does |
+|---|---|
+| `clam memory search <words>` | Finds past chats this account ran in this project. `--all-projects` for every project. |
+| `clam memory show <ID or name>` | What happened in one chat: summary, your requests, files edited, last reply (about 900 tokens at most). |
+| `clam memory recent` | The notes a new chat in this project would get. |
+| `clam memory on` / `off` | Give every new chat short notes on the last 3 chats of its project (about 330 tokens). Off after install. |
+| `clam memory share` / `unshare` | Let both accounts see this project's chats. |
+| `clam memory forget <ID>` | Remove one chat from memory for good (the saved chat itself stays). |
+| `clam memory status` | Whether notes and sync are on, and how many chats this account can see. |
+
+Rules: an account sees only chats it has run (a moved chat is seen by both). Indexed: your requests, Claude's
+replies, names of edited files. Never: tool output, commands, file contents. `<private>...</private>` is left out and
+secret-looking text is masked.
+
+### Sync between devices
+
+| Command | Does |
+|---|---|
+| `clam memory sync <private repo URL>` | Once per device: connect to an empty private GitHub repo. |
+| `clam sync` | Sync now (also runs every 30 minutes when a chat starts). |
+| `clam memory sync off` | Stop syncing on this device and remove other devices' chats from memory here. |
+
+Each device sends short notes on its own chats (name, last request, how it ended, summary, which account ran it) and
+gets the others'. Full chats never leave the device. Public repos are refused, checked on every sync. Commits are
+signed `clam`; devices are named by a random ID.
+
+### Install and checks
+
+| Command | Does |
+|---|---|
+| `clam install` | Links `claude2` and `clam` into `~/.local/bin`, links the skills, sets the status line. Safe to run again. `--force` replaces a status line it did not make. On Windows: launchers instead of links (not yet tested). |
+| `clam uninstall` | Removes commands, skills, status line, memory notes and index, menu bar app, usage cache. Logins and chats stay. |
+| `clam doctor` | Checks both logins, that they are separate, the status line and the commands. `--json` for programs. |
+| `clam menubar` / `clam menubar off` | Build and start the menu bar app / remove it. |
+
+## In a chat
+
+Two skills come with clam, so you can ask in plain words.
+
+| Say | Runs |
+|---|---|
+| "which account am I on?", "how much usage is left?" | `clam status` |
+| "which chats are on work?" | `clam list` |
+| "switch to work", "switch to personal", "switch account" | `clam switch work` |
+| "switch to work and push the docs" | `clam switch work --then "push the docs"` |
+| "switch to the account with more usage" | `clam switch best` |
+| "move the Report chat to work" | `clam switch work --session Report` |
+| "what did we decide about the voucher rules?" | `clam memory search ...`, then `memory show` |
+| "turn memory on" / "off" | `clam memory on` / `off` |
+| "share this project between accounts" | `clam memory share` |
+| "forget that chat" | `clam memory forget <ID>` (asks first) |
+| "sync my chats" | `clam sync` |
+
+When a connector such as Atlassian says "not connected", Claude checks the account first and offers to switch,
+instead of asking you to reconnect it.
+
+## Status line
+
+At the bottom of every chat:
+
+```
+▶ claude  personal  5h ███░░░░░░░  33% 14:30   7d ██████░░░░  60% Thu 03  live
+  claude2 work      5h ███░░░░░░░  33% 16:10   7d ░░░░░░░░░░   4% Tue 08  3m ago
+```
+
+`▶` is this chat's account. `live` = numbers from the last 2 minutes; otherwise their age. `new window` = the limit
+reset and no newer number exists yet. Built-in `/usage` and `/status` can show the wrong account; use this instead.
+
+## What clam stores
+
+Everything is in `~/.claude/account-usage` (folder `700`): usage numbers and reset times, shown names and own
+commands (`names.json`), the memory index (`memory.db`, `600`), the sync copy (`sync/`), the log of moves, and the
+probes' Claude config folders (account name and email, no login token). The menu bar app keeps its two pickers and
+which alerts it already sent in macOS user defaults (`local.clam.menubar`). Login tokens stay where Claude Code keeps
+them (macOS Keychain) and are never read.
