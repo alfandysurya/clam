@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Draws the animated terminals in the README: python3 docs/demo.py
+All names, IDs and numbers are made up. The usage bars come from claude_accounts.py itself."""
+import html
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.dont_write_bytecode = True
+import claude_accounts as ca
+
+os.environ["TZ"] = "UTC"
+time.tzset()
+NOW = 1767690000   # 6 Jan 2026 09:00 UTC
+CW, RH, SIZE, LEFT, TOP, COLS = 8.4, 21, 14, 22, 66, 88
+BG = "#0d1117"
+COLORS = {"": "#e6edf3", "2": "#8b949e", "31": "#f85149", "32": "#3fb950", "33": "#d29922", "34": "#79c0ff", "35": "#d2a8ff"}
+P, W, DIM, OFF = "\033[34m", "\033[35m", "\033[2m", "\033[0m"
+
+
+def paint(x, y, text):
+    """One line of terminal text with ANSI colors, as SVG. Fixed column widths whatever font the reader has."""
+    out, color, bold = [], "", False
+    for part in re.split(r"(\033\[\d+m)", text):
+        code = re.fullmatch(r"\033\[(\d+)m", part)
+        if code:
+            c = code.group(1)
+            color, bold = ("", False) if c == "0" else (color, True) if c == "1" else (c, bold)
+            continue
+        for run in re.findall(r"█+|░+|▶|●|[^█░▶●]+", part):
+            w, fill = len(run) * CW, COLORS[color]
+            if run[0] in "█░":
+                out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="12" fill="%s" opacity="%s"/>'
+                           % (x, y - 11, w, fill, "1" if run[0] == "█" else ".25"))
+            elif run == "▶":
+                out.append('<path d="M%.1f %.1fl7 5-7 5z" fill="%s"/>' % (x, y - 10, fill))
+            elif run == "●":
+                out.append('<circle cx="%.1f" cy="%.1f" r="3.5" fill="#d97757"/>' % (x + 4, y - 5))
+            elif run.strip():
+                t = html.escape(run.strip())
+                out.append('<text x="%.1f" y="%.1f" textLength="%.1f" lengthAdjust="spacingAndGlyphs" fill="%s"%s>%s</text>' % (
+                    x + (len(run) - len(run.lstrip())) * CW, y, len(run.strip()) * CW, fill,
+                    ' font-weight="700"' if bold else "", t.replace(" ", " ")))
+            x += w
+    return "".join(out)
+
+
+class Scene:
+    def __init__(self, name, title, alt):
+        self.name, self.title, self.alt, self.t, self.row, self.items, self.rows = name, title, alt, 0.0, 0, [], 0
+
+    def put(self, text, row=None, at=None, until=None, typed=0):
+        """Show text from `at` to `until` (None: to the end of the loop). Without `row`, on the next free row."""
+        if row is None:
+            row, self.row = self.row, self.row + 1
+        plain = re.sub(r"\033\[\d+m", "", text)
+        assert len(plain) <= COLS, (len(plain), plain)
+        self.rows = max(self.rows, row + 1)
+        self.items.append((self.t if at is None else at, until, row, text, plain, typed))
+        return row
+
+    def say(self, text, mark="> ", wait=0.7):
+        typed = len(text) * 0.045
+        self.put(DIM + mark + OFF + text, typed=typed)
+        self.t += typed + wait
+
+    def out(self, *lines, wait=1.2, gap=0.12):
+        for i, l in enumerate(lines):
+            self.put(l)
+            self.t += gap
+        self.t += wait
+
+    def skip(self, n=1):
+        self.row += n
+
+    def write(self, hold=4.0):
+        total = self.t + hold
+        pct = lambda s: "%.2f%%" % (100.0 * s / total)
+        css, body = [], []
+        for i, (at, until, row, text, plain, typed) in enumerate(self.items):
+            y = TOP + row * RH
+            steps = ["0%%{opacity:%d}" % (at <= 0)]
+            if at > 0:
+                steps += ["%s{opacity:0}" % pct(at), "%s{opacity:1}" % pct(at + .05)]
+            if until is not None:
+                steps += ["%s{opacity:1}" % pct(until - .01), "%s{opacity:0}" % pct(until), "100%{opacity:0}"]
+            else:
+                steps += ["%s{opacity:1}" % pct(total - .4), "100%%{opacity:%d}" % (at <= 0)]
+            css.append("@keyframes k%d{%s}#i%d{animation:k%d %.2fs linear infinite;opacity:%d}"
+                       % (i, "".join(steps), i, i, total, until is None))
+            cover = ""
+            if typed:   # a cover in the background color shrinks to the right, one column per step
+                n = len(plain) - 2
+                cover = '<rect class="c" id="c%d" x="%.1f" y="%.1f" width="%.1f" height="%d" fill="%s"/>' % (
+                    i, LEFT + 2 * CW, y - 15, n * CW + 2, RH, BG)
+                css.append("@keyframes t%d{0%%,%s{transform:scaleX(1);animation-timing-function:steps(%d)}%s,100%%{transform:scaleX(0)}}"
+                           "#c%d{animation:t%d %.2fs infinite}" % (i, pct(at + .05), n, pct(at + typed), i, i, total))
+            body.append('<g id="i%d">%s%s</g>' % (i, paint(LEFT, y, text), cover))
+        width, height = LEFT * 2 + COLS * CW, TOP + self.rows * RH + 4
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">'
+               "<title>%s</title><style>text{font:%dpx ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}"
+               ".c{transform:scaleX(0);transform-box:fill-box;transform-origin:right}%s"
+               "@media(prefers-reduced-motion:reduce){*{animation:none!important}}</style>"
+               '<rect x=".5" y=".5" width="%d" height="%d" rx="10" fill="%s" stroke="#30363d"/>'
+               '<path d="M1 36h%d" stroke="#30363d"/>'
+               '<circle cx="20" cy="18" r="5.5" fill="#ff5f57"/><circle cx="38" cy="18" r="5.5" fill="#febc2e"/>'
+               '<circle cx="56" cy="18" r="5.5" fill="#28c840"/>'
+               '<text x="%d" y="23" text-anchor="middle" fill="#8b949e">%s</text>%s</svg>\n') % (
+            width, height, width, height, html.escape(self.alt), html.escape(self.alt), SIZE, "".join(css),
+            width - 1, height - 1, BG, width - 2, width // 2, html.escape(self.title), "".join(body))
+        with open(os.path.join(HERE, self.name + ".svg"), "w") as f:
+            f.write(svg)
+
+
+def usage(name, label, h5, d7, active, age=10):
+    """A status line row, made by the tool's own code."""
+    w = lambda p, left: {"used_percentage": p, "resets_at": NOW + left}
+    return ca.line(name, label, {"updated_at": NOW - age, "five_hour": w(h5, 5400 if label == "work" else 12600),
+                                 "seven_day": w(d7, 2 * 86400 if label == "work" else 6 * 86400)}, active, NOW)
+
+
+def move():
+    s = Scene("move", "one chat, two accounts", "Saying switch to work in a chat moves it from the personal to the work account: "
+              "same row, same name, same ID, and the usage bars switch to the work account.")
+    row = lambda who, c: "%s%-8s%s  3f9a1c20  Quarterly report" % (c, who, OFF)
+    s.put(DIM + "login     ID        chat" + OFF)
+    mine = s.put(row("personal", P), until=99)
+    s.put(P + "personal" + OFF + "  8b07d4e5  Holiday plan")
+    s.skip()
+    s.t = 1.0
+    s.say("switch to work")
+    s.out("● Moving this chat from personal to work when this reply ends.",
+          "  Same chat, same name, same ID (3f9a1c20); no copy.", wait=1.8)
+    s.items[1] = s.items[1][:1] + (s.t,) + s.items[1][2:]
+    moved = s.t + 1.8
+    s.put(DIM + "moving" + OFF + "    3f9a1c20  Quarterly report", row=mine, until=moved)
+    s.put(row("work", W) + "   \033[32msame row, same ID: open it again" + OFF, row=mine, at=moved)
+    s.skip()
+    a = s.put(usage("claude", "personal", 92, 41, True), at=0, until=moved)
+    b = s.put(usage("claude2", "work", 18, 35, False, 180), at=0, until=moved)
+    s.put(usage("claude2", "work", 18, 35, True), row=a, at=moved)
+    s.put(usage("claude", "personal", 92, 41, False, 60), row=b, at=moved)
+    s.t = moved
+    s.write()
+
+
+def bars():
+    s = Scene("usage", "status line, at the bottom of every chat", "The usage bars of both accounts. The personal 5-hour bar "
+              "fills from green to yellow to red, then the chat moves to the work account, which has more usage left.")
+    steps = [(12, 30), (34, 32), (58, 35), (71, 37), (83, 39), (94, 41)]
+    s.skip(4)
+    a, b = s.row, s.row + 1
+    for i, (h, d) in enumerate(steps):
+        end = s.t + 0.9
+        last = i == len(steps) - 1
+        s.put(usage("claude", "personal", h, d, True), row=a, until=None if last else end)
+        s.put(usage("claude2", "work", 18, 35, False, 60 + 60 * i), row=b, until=None if last else end)
+        s.t = end
+    s.row = 0
+    s.say("switch to the account with more usage")
+    s.out("● Moving this chat from personal to work when this reply ends.", wait=1.6)
+    for i, it in enumerate(s.items):
+        if it[2] in (a, b) and it[1] is None:
+            s.items[i] = it[:1] + (s.t,) + it[2:]
+    s.put(usage("claude2", "work", 18, 35, True), row=a)
+    s.put(usage("claude", "personal", 94, 41, False, 120), row=b)
+    s.write()
+
+
+def connector():
+    s = Scene("connector", "a connector on the other account", "A request for a wiki page fails because the wiki connector is on "
+              "the work account. The chat moves to work and carries on with the same request.")
+    s.put("Chat on " + P + "personal" + OFF, row=0, until=99)
+    s.row = 2
+    s.t = .8
+    s.say("add these notes to the team wiki")
+    s.out("● This chat is on personal; the wiki connector is on work.", "  Move this chat to work and carry on?")
+    s.say("yes")
+    s.out("● " + DIM + 'claude-accounts switch work --then "add these notes to the team wiki"' + OFF, wait=1.8)
+    s.items[0] = s.items[0][:1] + (s.t,) + s.items[0][2:]
+    s.put(DIM + "Moving the chat ..." + OFF, row=0, until=s.t + 1.8)
+    s.t += 1.8
+    s.put("Chat on " + W + "work" + OFF + "   \033[32msame chat, whole history" + OFF, row=0)
+    s.t += .6
+    s.out("● Added the notes to the team wiki.")
+    s.write()
+
+
+def chats():
+    s = Scene("list", "which chat uses which account", "The list command shows the account of every background chat.")
+    s.say("which chats are on work?")
+    s.out("● " + DIM + "claude-accounts list" + OFF, wait=.5)
+    s.out(P + "  personal" + OFF + "  8b07d4e5  Holiday plan", P + "  personal" + OFF + "  c2e61f03  Slide template",
+          W + "  work    " + OFF + "  3f9a1c20  Quarterly report", W + "  work    " + OFF + "  a91d5b7c  Voucher rules", wait=.8)
+    s.out("● Two chats are on work: Quarterly report and Voucher rules.")
+    s.say("move Slide template to work")
+    s.out("● Slide template: moved to work (ID c2e61f03).")
+    s.write()
+
+
+def memory():
+    s = Scene("memory", "chat memory, separated by account", "A search on the work account finds a decision from a past chat. "
+              "The same search on the personal account finds nothing until the project is shared.")
+    s.out("Chat on " + W + "work" + OFF, wait=.4)
+    s.say("what did we decide about voucher rules?")
+    s.out("● " + DIM + "claude-accounts memory search voucher rules" + OFF, wait=.5)
+    s.out("  [a91d5b7c] Voucher rules, 05 Jan 14:20, claude: one voucher per order, 90 days", wait=.6)
+    s.out("● One voucher per order, valid for 90 days. Decided on 5 January.", wait=1.6)
+    s.skip()
+    s.out("Chat on " + P + "personal" + OFF, wait=.4)
+    s.say("what did we decide about voucher rules?")
+    s.out("● " + DIM + "claude-accounts memory search voucher rules" + OFF, wait=.5)
+    s.out("  Nothing found in the chats personal can see in this project (try --all-projects)", wait=.6)
+    s.write()
+
+
+def notes():
+    s = Scene("notes", "a new chat that already knows", "With memory on, a new chat starts with short notes on the last chats of the project.")
+    s.say("turn memory on")
+    s.out("● " + DIM + "claude-accounts memory on" + OFF, "  Memory is on for new chats.", wait=1.4)
+    s.skip()
+    s.out(DIM + "New chat. Given to Claude at the start:" + OFF, wait=.3)
+    s.out("- [a91d5b7c] Voucher rules, 05 Jan 14:20", "  Last ask: write the rules down",
+          "  Ended with: rules saved in voucher-rules.md",
+          "- [3f9a1c20] Quarterly report, 04 Jan 17:05", "  Last ask: check the totals", "  Ended with: totals match, chart 3 still to do")
+    s.skip()
+    s.say("what is left on the report?")
+    s.out("● Chart 3. The totals already match.")
+    s.write()
+
+
+def doctor():
+    s = Scene("doctor", "health check", "The doctor command checks that the two logins are separate. Every line says OK.")
+    ok = "\033[32mOK\033[0m   "
+    s.say("claude-accounts doctor", mark="$ ")
+    s.out(ok + "claude (personal): logged in, plan pro", ok + "claude Keychain item 'Claude Code-credentials' present",
+          ok + "claude2 (work): logged in, plan team", ok + "claude2 Keychain item 'Claude Code-credentials-1a2b3c4d' present",
+          ok + "logins are separate", ok + "status line: ...", ok + "claude2 on PATH: ~/.local/bin/claude2",
+          "Use the status line for usage. Built-in /usage shares one cache across both accounts.", gap=.45)
+    s.write()
+
+
+if __name__ == "__main__":
+    for scene in (move, bars, connector, chats, memory, notes, doctor):
+        scene()

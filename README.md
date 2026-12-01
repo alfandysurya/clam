@@ -2,6 +2,8 @@
 
 Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
 
+![Saying "switch to work" moves the chat from the personal to the work account: same row, same name, same ID](docs/move.svg)
+
 ## What it can do
 
 | # | Capability | In short | Say in a chat, or run |
@@ -14,6 +16,51 @@ Use two Claude Code accounts (personal and work) on one computer, without `/logi
 | 6 | **Find past chats** | local search, separated by account | "what did we decide about X?" |
 | 7 | **Start new chats with notes** | short notes on the last 5 chats of the project; off until you turn it on | "turn memory on" |
 | 8 | **Check that it still works** | tests that the two logins are separate | `claude-accounts doctor` |
+
+## Examples
+
+The animations show made-up chats and numbers.
+
+### Move a chat when the limit is close
+
+Say "switch to work", "switch to personal" or "switch to the account with more usage". The bars are at the bottom of
+every chat.
+
+![The personal 5-hour bar fills from green to red, then the chat moves to the work account](docs/usage.svg)
+
+### Use a connector of the other account
+
+Claude checks the account before it blames the connector. The chat moves, then carries on with your request.
+
+![The wiki connector is on work, so the chat moves from personal to work and then adds the notes](docs/connector.svg)
+
+### See and move other chats
+
+![A list shows the account of every background chat; one of them is moved to work](docs/list.svg)
+
+### Find a decision from a past chat
+
+An account finds only chats it has run. "Share this project between accounts" opens one project to both.
+
+![A search on work finds the decision; the same search on personal finds nothing](docs/memory.svg)
+
+### Start a new chat that knows the last ones
+
+![With memory on, a new chat starts with notes on recent chats and answers what is left to do](docs/notes.svg)
+
+### Check that the two logins are separate
+
+![claude-accounts doctor prints OK on every line](docs/doctor.svg)
+
+### A working day with both accounts
+
+| Moment | You do | What happens |
+|---|---|---|
+| Morning | type `claude2` in a terminal | a chat on work |
+| A side question | type `claude` in another tab | a chat on personal, at the same time |
+| The personal 5-hour bar turns red | say "switch to the account with more usage" | the chat moves to work; the whole chat is sent to that account |
+| A work connector is needed | say "switch to work and update the wiki" | a personal chat moves to work, then updates the wiki |
+| Next day | say "what did we decide about the voucher rules?" | Claude finds the past chat and answers from it |
 
 ## What is shared and what is separate
 
@@ -153,5 +200,8 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 python3 -I test_claude_accounts.py -v
 python3 -I test_claude_memory.py -v
 ```
+
+The animations are drawn by `python3 docs/demo.py` (no other tools needed). They stay still if your system asks for
+reduced motion.
 
 Built for two accounts. A third needs code changes, not only a new row in `ACCOUNTS`.
