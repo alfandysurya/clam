@@ -47,7 +47,11 @@ Install also adds the `switch-account` skill (shared by both accounts). In any C
 | "which account am I on?" | shows `claude-accounts status` |
 
 A running session cannot change its login, so switching always starts a new session; the old one stays until you
-`/exit` it. Moving a chat sends the whole chat to the other account. Terminal and iTerm open automatically
+`/exit` it. Inside a background session the copy starts as a background session on the other account
+(`claude attach <id>` opens it).
+
+A session that started on the wrong account (for example work connectors show "not connected") can be moved from
+its folder: `claude-accounts switch work --session <session id> --bg`. Moving a chat sends the whole chat to the other account. Terminal and iTerm open automatically
 (macOS asks once for permission); other terminals, the desktop app and background sessions get the command to paste.
 Same thing by hand: `claude-accounts switch work|personal|other|best [--new] [--print]`.
 

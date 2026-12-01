@@ -35,6 +35,9 @@ Run:
 claude-accounts switch <target> [--new]
 ```
 
+- "Started ... as background session <id>": this was a background session, so the copy runs in the background
+  on the other account. Tell the user to open it with `claude attach <id>` (or from the session list), and that
+  this session can be stopped once the new one works.
 - "Opened ... in a new terminal window": tell the user it is ready, and that they can close this session
   with `/exit`. macOS may ask once to let this app control Terminal or iTerm; the user must allow it.
 - "Run this in a terminal ...": the terminal could not be opened automatically (other terminal app, the
@@ -42,5 +45,16 @@ claude-accounts switch <target> [--new]
 - "Already on ...": say so; nothing changes.
 - `claude-accounts: command not found`: the tool is not installed on this device; offer to install it from
   github.com/alfandysurya/claude-accounts.
+
+## A session that started on the wrong account
+
+Symptom: work connectors (Atlassian, Google Drive, ...) "not connected" or "Server not found" in a session the
+user meant for work. A session keeps the login it started with, so move it. From the session's folder:
+
+```sh
+claude-accounts switch work --session <session id> --bg
+```
+
+`claude agents --json --all` lists sessions with their `sessionId` and `cwd`.
 
 Never read or copy login tokens, and never run `/login` or `/logout` to switch.

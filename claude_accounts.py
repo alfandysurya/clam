@@ -8,8 +8,9 @@
   claude-accounts uninstall   undo install (logins and ~/.claude stay)
   claude-accounts doctor      check that the two logins are still separate
   claude-accounts status      which account this session uses, usage of both
-  claude-accounts switch [claude|claude2|personal|work|other|best] [--new] [--print]
-                              open the other account in a new terminal window on a copy of this chat
+  claude-accounts switch [claude|claude2|personal|work|other|best] [--new] [--print] [--bg] [--session ID]
+                              open the other account on a copy of this chat: new terminal window, or a
+                              background session when run inside one (or with --bg)
   claude-accounts             status line (reads Claude Code's JSON on stdin)
 
 Usage numbers:
@@ -267,14 +268,31 @@ def pick(target, me, now, loads=None):
     return names[target]
 
 
-def switch_command(target, cwd, session, new):
+def switch_args(target, session, new):
     if target == ACCOUNTS[0][0]:   # default login: drop the variable in case the shell exports it
         args = ["env", "-u", VAR, shutil.which("claude") or os.path.join(BIN, "claude")]
     else:
         args = [os.path.join(BIN, target)]
     if not new:
         args += (["--resume", session] if session else ["--continue"]) + ["--fork-session"]
-    return "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in args))
+    return args
+
+
+def switch_command(target, cwd, session, new):
+    return "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in switch_args(target, session, new)))
+
+
+def start_background(args, cwd):
+    """Start the fork as a background session (no terminal needed). Returns its short id or None."""
+    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "TERM", "SHELL", "TMPDIR")
+           if k in os.environ}   # not the parent session's CLAUDE_* variables
+    try:
+        r = subprocess.run(args + ["--bg"], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"backgrounded\W+([0-9a-f]{6,})", r.stdout + r.stderr)
+    return m.group(1) if m else None
 
 
 def applescript(term, cmd):
@@ -289,16 +307,32 @@ def applescript(term, cmd):
 
 
 def switch(argv):
-    new = "--new" in argv
+    new, other_session = "--new" in argv, "--session" in argv
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if other_session:   # switch another session (run from that session's folder)
+        i = argv.index("--session")
+        if i + 1 >= len(argv):
+            sys.exit("--session needs a session id")
+        session = argv.pop(i + 1)
+        argv.pop(i)
+        if not re.match(r"^[0-9a-f-]{8,36}$", session):
+            sys.exit("not a session id: %r" % session)
     target = next((a for a in argv if not a.startswith("--")), "other")
     me, now = active(os.environ), time.time()
     to = pick(target, me, now)
     label = dict((n, l) for n, l, _ in ACCOUNTS)[to]
-    if to == me:
+    if to == me and not other_session:
         return print("Already on %s (%s). Nothing to do." % (to, label))
-    cmd = switch_command(to, os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID"), new)
+    cmd = switch_command(to, os.getcwd(), session, new)
     what = "a new chat" if new else "a copy of this chat (the whole chat is sent to that account)"
-    script = applescript(os.environ.get("TERM_PROGRAM", ""), cmd) if "--print" not in argv else None
+    background = ("--bg" in argv or os.environ.get("CLAUDE_JOB_DIR")) and session and not new and "--print" not in argv
+    if background:   # background session: no terminal to open, so start the fork in the background
+        short = start_background(switch_args(to, session, new), os.getcwd())
+        if short:
+            print("Started %s (%s) as background session %s with %s.\nOpen it with: claude attach %s"
+                  "\nThis session is unchanged; stop it with: claude stop <this session id>" % (to, label, short, what, short))
+            return print(status(now))
+    script = applescript(os.environ.get("TERM_PROGRAM", ""), cmd) if "--print" not in argv and not background else None
     if script and subprocess.run(["osascript", "-e", script], capture_output=True).returncode == 0:
         print("Opened %s (%s) in a new terminal window with %s.\nThis session is unchanged; close it with /exit." % (to, label, what))
     else:
