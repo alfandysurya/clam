@@ -24,7 +24,7 @@ Remove: `clam menubar off`.
 | Usage at a glance | A small icon, about as wide as the battery icon. |
 | What it shows | Picker in the panel: **Both accounts** (two thin bars, personal on top), **one account** (one bar), or **Numbers** (for example `48 74`). |
 | Which limit | Second picker: **Higher** (default: whichever of 5-hour and weekly is closest to blocking you, per account), **5-hour**, or **Weekly**. |
-| Colors | Bars: plain under 60%, yellow from 60%, red from 85%. Numbers: plain, red from 85% (readable on a light menu bar). |
+| Colors | Bars: plain under 60%, orange from 60%, red from 85%. Numbers: plain, red from 85% (readable on a light menu bar). |
 | Hover | The numbers per account and which limit they are. |
 | Click | Opens the panel; click again or anywhere else to close it. |
 
@@ -32,7 +32,7 @@ Remove: `clam menubar off`.
 
 | Part | Feature | How it works |
 |---|---|---|
-| Header | Health | Green seal: `clam doctor` passes. Yellow or red: a problem, hover for the reason. Checked when the panel opens, at most every 10 minutes. |
+| Header | Health | Green seal: `clam doctor` passes. Orange or red: a problem, hover for the reason. Checked when the panel opens, at most every 10 minutes. |
 | Account card | Status dot | Color of that account's highest use; gray when not logged in. |
 | | Name | Double-click to rename it, Enter to save, Esc to cancel (same as `clam rename`). |
 | | Freshness | `live`, or how old the numbers are, or `not logged in`. |

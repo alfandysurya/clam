@@ -87,19 +87,17 @@ Windows (Git Bash, launchers instead of links) are written for but not tested; t
 
 ## Install on a device
 
-Tell Claude Code: **"install github.com/alfandysurya/clam"**. Earlier name: claude-accounts; the old
-command `claude-accounts` still works. It follows [CLAUDE.md](CLAUDE.md).
-Or by hand:
+Tell Claude Code: **"install https://github.com/alfandysurya/clam"**. Or paste one line
+(macOS, Linux, Windows Git Bash):
 
 ```sh
-git clone https://github.com/alfandysurya/clam.git ~/.local/share/clam
-sh ~/.local/share/clam/install.sh   # links claude2 + clam into ~/.local/bin, sets the status line
-claude2 auth login                             # once per device, in a normal terminal, with the second account
-clam doctor                         # every line OK = the two logins are separate
+curl -fsSL https://raw.githubusercontent.com/alfandysurya/clam/main/install.sh | sh
+claude2 auth login   # once per device, in a normal terminal, with the second account
+clam doctor          # every line OK = the two logins are separate
 ```
 
-Update: run `install.sh` again. Needs macOS or Linux, Claude Code, git and python3 3.6+ (macOS:
-`xcode-select --install`). Logins are per device: run `claude2 auth login` on each one.
+Steps per platform, what you need first, and Windows/PowerShell: **[INSTALL.md](INSTALL.md)**. Update: run the same
+line again. Earlier name: claude-accounts; the old command `claude-accounts` still works.
 
 Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
 `clam uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
@@ -157,7 +155,7 @@ clam menubar off   # remove it
   `clam switch <account> --session <ID>`). A notification says when it is done, or why not.
 - **Usage alerts:** a macOS notification when an account reaches 85% and 95% of a limit (once per window), and when
   a limit that was above 85% resets.
-- **Health:** a seal at the top right is green when `clam doctor` passes, yellow or red otherwise (hover for the
+- **Health:** a seal at the top right is green when `clam doctor` passes, orange or red otherwise (hover for the
   reason). Checked when the panel opens, at most every 10 minutes.
 - **Sync chats** indexes this Mac's chats and sends/gets notes with your other devices (see Chat memory). Same as
   `clam sync`, or say "sync my chats".

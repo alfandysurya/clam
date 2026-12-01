@@ -20,8 +20,9 @@ struct Sync: Decodable { let on: Bool; let at: Double? }
 struct Health: Decodable { let ok: Bool; let problems: [String] }
 struct Snapshot: Decodable { let now: Double; let accounts: [Account]; let chats: [Chat]; let sync: Sync? }
 
-func color(_ p: Double) -> Color { p < 60 ? .green : p < 85 ? .yellow : .red }
-func nsColor(_ p: Double) -> NSColor { p < 60 ? .systemGreen : p < 85 ? .systemYellow : .systemRed }
+// Orange, not yellow: yellow is unreadable on a light menu bar and light panel.
+func color(_ p: Double) -> Color { p < 60 ? .green : p < 85 ? .orange : .red }
+func nsColor(_ p: Double) -> NSColor { p < 60 ? .systemGreen : p < 85 ? .systemOrange : .systemRed }
 
 func clock(_ t: Double) -> String {
     let f = DateFormatter()
@@ -307,7 +308,7 @@ struct Panel: View {
                 if model.failed { Text("refresh failed").font(.system(size: 10)).foregroundStyle(.red).help("clam status --json failed; retrying every 30 seconds") }
                 if let h = model.health {
                     Image(systemName: h.ok && h.problems.isEmpty ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 12)).foregroundStyle(h.ok ? (h.problems.isEmpty ? Color.green : Color.yellow) : Color.red)
+                        .font(.system(size: 12)).foregroundStyle(h.ok ? (h.problems.isEmpty ? Color.green : Color.orange) : Color.red)
                         .help(h.problems.isEmpty ? "clam doctor: all checks OK" : "clam doctor:\n" + h.problems.joined(separator: "\n"))
                 }
             }
@@ -382,7 +383,7 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.model.shown = true }
     }
 
-    // Menu bar: two thin bars (personal on top), one account's bar, or numbers. Colors: yellow from 60%, red from 85%.
+    // Menu bar: two thin bars (personal on top), one account's bar, or numbers. Colors: orange from 60%, red from 85%.
     func drawIcon() {
         guard let b = item.button else { return }
         guard let s = model.snap else { b.image = nil; b.title = "clam"; return }
@@ -406,7 +407,7 @@ final class App: NSObject, NSApplicationDelegate {
         b.image = NSImage(size: NSSize(width: 22, height: 16), flipped: true) { _ in
             for (a, y, h) in rows {
                 let p = min(100, max(0, a.use(lim)))
-                NSColor.labelColor.withAlphaComponent(0.25).setFill()
+                NSColor.labelColor.withAlphaComponent(0.35).setFill()   // track: visible on light and dark menu bars
                 NSBezierPath(roundedRect: NSRect(x: 1, y: y, width: 20, height: h), xRadius: h / 2, yRadius: h / 2).fill()
                 (p < 60 ? NSColor.labelColor : nsColor(p)).setFill()
                 NSBezierPath(roundedRect: NSRect(x: 1, y: y, width: max(h, 20 * p / 100), height: h), xRadius: h / 2, yRadius: h / 2).fill()
