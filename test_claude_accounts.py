@@ -497,6 +497,8 @@ class Move(Base):
         self.assertIn("claude2 --resume parent", out)
         self.assertNotIn("fork", out)
         self.assertIn("claude2", self.run_switch("work", "--new"))
+        self.assertIn("claude2 'read it; then fix'", self.run_switch("work", "--new", "--then", "read it; then fix"))
+        self.assertIn("--then PROMPT", self.run_switch("--help"))
         del os.environ["CLAUDE_CODE_SESSION_ID"]
         self.assertIn("Not inside a chat", self.run_switch("work"))
 

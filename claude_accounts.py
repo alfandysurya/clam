@@ -505,6 +505,19 @@ def moved_notice(ident, ok, msg, name):
                        capture_output=True)
 
 
+SWITCH_HELP = """claude-accounts switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+
+  work, personal    the login to move to (claude2 = work, claude = personal)
+  other             the login this chat is not on (default)
+  best              the login with the most usage left
+  --session X       move another background chat (ID or name) instead of this one
+  --then PROMPT     after the move, the chat carries on with PROMPT
+  --new             a new chat on that login instead of a move (PROMPT becomes its first message)
+
+Moving keeps the chat, its name and its history; there is never a copy. A chat in a git worktree keeps the
+worktree. A chat cleared with /clear gets a new ID."""
+
+
 def switch(argv):
     def opt(flag):
         if flag not in argv:
@@ -515,6 +528,8 @@ def switch(argv):
         argv.pop(i)
         return argv.pop(i)
 
+    if set(argv) & {"-h", "--help", "help"}:
+        return print(SWITCH_HELP)
     ref, prompt = opt("--session"), opt("--then")
     extra = [a for a in argv if a.startswith("-") and a != "--new"]
     words = [a for a in argv if not a.startswith("-")]
@@ -524,7 +539,8 @@ def switch(argv):
     now, env = time.time(), os.environ
     if "--new" in argv:
         to = pick(words[0] if words else "other", active(env), now)
-        return print("New chat on %s: in a normal terminal (no !), run\n  cd %s && %s" % (label_of(to), shlex.quote(os.getcwd()), to))
+        return print("New chat on %s: in a normal terminal (no !), run\n  cd %s && %s%s" % (
+            label_of(to), shlex.quote(os.getcwd()), to, " " + shlex.quote(prompt) if prompt else ""))
     mine = os.path.basename(env["CLAUDE_JOB_DIR"].rstrip("/")) if env.get("CLAUDE_JOB_DIR") else None
     if not ref and not mine:   # chat running directly in a terminal, or no chat at all
         to, sid = pick(words[0] if words else "other", active(env), now), env.get("CLAUDE_CODE_SESSION_ID")
