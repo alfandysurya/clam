@@ -173,21 +173,19 @@ def bars():
 
 
 def connector():
-    s = Scene("connector", "a connector on the other account", "A request for a wiki page fails because the wiki connector is on "
-              "the work account. The chat moves to work and carries on with the same request.")
+    s = Scene("connector", "a connector on the other account", "A personal chat asks for a Jira issue. Jira is connected "
+              "on work only, so a small model reads it on work and only the answer comes back. The chat stays on personal.")
     s.put("Chat on " + P + "personal" + OFF, row=0, until=99)
     s.row = 2
     s.t = .8
-    s.say("add these notes to the team wiki")
-    s.out("● This chat is on personal; the wiki connector is on work.", "  Move this chat to work and carry on?")
-    s.say("yes")
-    s.out("● " + DIM + 'clam switch work --then "add these notes to the team wiki"' + OFF, wait=1.8)
+    s.say("what's the status of PROJ-1234?")
+    s.out("● " + DIM + "clam route atlassian mcp" + OFF, wait=.6)
+    s.out("  Atlassian MCP: work.", "  read: getJiraIssue, searchJiraIssuesUsingJql, ...", wait=.8)
+    s.out("● " + DIM + 'clam ask "atlassian mcp" --tools getJiraIssue "Get PROJ-1234. Return: status, owner"' + OFF, wait=1.6)
+    s.out("  In review, Rina", DIM + "  [clam ask: Atlassian MCP on work, haiku, 1 tool, 9.1 s, 10k tokens there]" + OFF, wait=.8)
     s.items[0] = s.items[0][:1] + (s.t,) + s.items[0][2:]
-    s.put(DIM + "Moving the chat ..." + OFF, row=0, until=s.t + 1.8)
-    s.t += 1.8
-    s.put("Chat on " + W + "work" + OFF + "   \033[32msame chat, whole history" + OFF, row=0)
-    s.t += .6
-    s.out("● Added the notes to the team wiki.")
+    s.put("Chat on " + P + "personal" + OFF + "   \033[32mstays here; Jira was read on work" + OFF, row=0)
+    s.out("● PROJ-1234 is in review, with Rina.")
     s.write()
 
 

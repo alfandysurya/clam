@@ -39,9 +39,10 @@ every chat.
 
 ### Use a connector of the other account
 
-Claude checks the account before it blames the connector. The chat moves, then carries on with your request.
+Ask as usual. When this chat's account does not have the connector, a small model reads it on the account that has
+it, and only the answer comes back. The chat stays where it is.
 
-![The wiki connector is on work, so the chat moves from personal to work and then adds the notes](docs/connector.svg)
+![A personal chat asks for a Jira issue; Haiku reads it on work and the answer comes back; the chat stays on personal](docs/connector.svg)
 
 ### See and move other chats
 
@@ -68,7 +69,8 @@ An account finds only chats it has run. "Share this project between accounts" op
 | Morning | type `claude2` in a terminal | a chat on work |
 | A side question | type `claude` in another tab | a chat on personal, at the same time |
 | The personal 5-hour bar turns red | say "switch to the account with more usage" | the chat moves to work; the whole chat is sent to that account |
-| A work connector is needed | say "switch to work and update the wiki" | a personal chat moves to work, then updates the wiki |
+| A work connector is needed | say "what's the status of PROJ-1234?" in a personal chat | Haiku reads Jira on work; only the answer comes back |
+| Both accounts are busy | type `clam start` | a new chat with Opus on the account with the most usage left |
 | Next day | say "what did we decide about the voucher rules?" | Claude finds the past chat and answers from it |
 
 ## What is shared and what is separate
@@ -80,8 +82,8 @@ An account finds only chats it has run. "Share this project between accounts" op
 | MCP servers set up on this computer | claude.ai connectors (Atlassian, Google, Notion, ...) |
 | | chat memory of this tool, unless you share a project |
 
-**The one rule to remember:** a chat keeps the login it started with. If a connector says "not connected", the chat
-may be on the wrong account: ask "which account am I on?", then "switch to work".
+**The one rule to remember:** a chat keeps the login it started with, and with it that login's connectors and
+limits. A connector on the other login is still usable: Claude runs that request there (see Auto-routing).
 
 Never done: reading, copying or printing login tokens. The login stays where Claude Code keeps it (macOS Keychain; on
 Linux `~/.claude-account2/.credentials.json`). It builds on the undocumented `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable
@@ -136,6 +138,62 @@ the chat's temp folder, so that is set aside first and put back. It can also del
 worktree is taken out of the saved state first; the resumed chat claims it again. If the new login fails to start, the chat is put
 back on its old one. Results are in `~/.claude/account-usage/moves.log`.
 
+## Auto-routing
+
+Use each account for what it has: strong model where usage is left, connectors where they are connected, small model
+for connector calls.
+
+| Say in a chat | Or run | Does |
+|---|---|---|
+| "what's in PROJ-1234?" (no Atlassian here) | `clam ask "atlassian mcp" --tools getJiraIssue "<plan>"` | Haiku runs it on the account that has Atlassian; only the answer comes back |
+| "which account has the calendar?" | `clam route` / `clam route google calendar` | every connector per account, and one connector's tools (read / change). No tokens |
+| | `clam start` | new chat with Opus on the account with the most usage left (`clam start -c`, `--model sonnet` pass through) |
+| | `clam auto on [--at 90]` / `clam auto off` | a background chat moves to the other account when its own reaches 90% |
+
+**Example**, in a personal chat (Atlassian is connected on work only):
+
+```text
+> what's the status of my last 3 Jira issues?
+● clam ask "atlassian mcp" --tools getAccessibleAtlassianResources,searchJiraIssuesUsingJql "1. get the cloudId.
+  2. search 'assignee = currentUser() ORDER BY updated DESC', 3 results. Return only: KEY status, one per line."
+  PROJ-101 Done
+  PROJ-102 Done
+  PROJ-103 Done
+  [clam ask: Atlassian MCP on work, haiku, 2 tools, 13.7 s, 21k tokens there]
+```
+
+**How tokens stay low** (the idea of Cloudflare's [Code Mode](https://developers.cloudflare.com/agents/tools/codemode/)):
+the model in your chat never loads the connector's tools. It looks up their names (`clam route`, which Claude Code
+lists without any model call), writes a short plan, and `clam ask` runs it on the other account with Haiku. There, only
+the tools named in `--tools` are loaded; every other connector, Claude Code's own instructions, hooks and skills are
+left out. The calls in between and their raw data stay there; only the answer comes back.
+
+| Measured on Atlassian | Tokens on the other account | Time |
+|---|---|---|
+| All connectors loaded (plain `claude2 -p`) | 153k | 15 s |
+| `clam ask`, 2 tools, 2 chained calls | 21k, mostly cached | 14 s |
+| `clam ask`, 1 tool, 1 call | 10k | 9 s |
+
+- **Changing data** (create, edit, comment, transition, send): those tools load only with `--write`, and Claude asks
+  you first. Without `--tools`, only the connector's read tools load.
+- **Limits per call:** 90 seconds, 8,000 characters of answer (`--timeout`, `--model`, `--account` to override).
+- **Which account:** the one that has the connector connected; if both, the one with the most usage left.
+- **Catalog:** `~/.claude/account-usage/route.json`, renewed in the background once a day (`clam route --refresh`).
+- **Log:** `~/.claude/account-usage/ask.log` keeps account, connector, tool count, time and tokens, never the content.
+
+**Which limit counts:** for every choice (`clam start`, `clam ask`, `clam auto`, "switch to the account with more
+usage") the higher of the 5-hour and weekly use, so the one closest to blocking you. A window that has reset counts as
+0%; an account with no numbers yet as 50%.
+
+**When both accounts are high:** `clam start` and `clam ask` still use the lower one. `clam auto` moves a chat only
+when the other account is at least 10 points under the level, so it never moves between two nearly full accounts.
+A connector on one account only fails when that account is at its limit. Reset times are not taken into account:
+92% on a 5-hour limit that resets in 10 minutes counts the same as 92% weekly.
+
+**Automatic move** (`clam auto on`) is a Stop hook: when a reply ends, it reads the saved usage numbers (no tokens).
+It moves only background chats, at most once per chat per 30 minutes, and shows "clam: personal is at 92%. Moving this
+chat to work (35%)". Moving sends the whole chat to the other account once. Off by default.
+
 ## Menu bar app (macOS)
 
 ```sh
@@ -151,7 +209,10 @@ clam menubar off   # remove it
   can show its 5-hour use and the other its weekly use; or always "5-hour", or always "Weekly". Orange from 60%,
   red from 85%. Hover for the numbers and which limit they are.
 - **Click** it for the panel: a card per account with its 5-hour and weekly bars (they grow in when it opens), reset
-  times, and its chats (click a chat to copy `claude attach <ID>`).
+  times, and its chats (click a chat to copy `claude attach <ID>`). Numbers are gray like the macOS Battery menu,
+  red from 85%, so they stay readable in light mode.
+- **Tooltips:** hover over any button, bar, dot or picker (after 0.3 s) for what it does; a bar shows its percent and
+  full reset date.
 - **On each card:** new-chat icon (opens Terminal with `claude` or `claude2`), log in / log out icon, and
   double-click the name to rename it (same as `clam rename`).
 - **Move a chat:** the arrows icon in a chat's row moves it to the other account, after asking (same as
@@ -253,7 +314,8 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - Probe failure, logout or 429: old numbers are kept and marked with their age; next try in 1 hour.
 - Bad or missing input, corrupt cache file, unknown login folder: the line still renders.
 - Everything this tool stores is in `~/.claude/account-usage` (`700`): percentages and reset times, the memory index,
-  the log of moves, and the probe's own Claude config folders (account name and email, no login token).
+  the log of moves, the connector catalog and `ask.log`, and the probe's own Claude config folders (account name and
+  email, no login token).
 
 ## Limits
 
@@ -267,6 +329,12 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - `/logout` in either account can clear the shared account record. Use `claude auth login` / `claude2 auth login`
   when a login expires.
 - Usage from claude.ai web shows up within 15 min, or at the next reply in that account.
+- Auto-routing uses two more undocumented Claude Code behaviors (2.1.333): an unknown model name stops a run after it
+  lists its tools (the free catalog), and `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` makes a run wait for connectors (without
+  it, the tool is sometimes not there yet). An update can change either.
+- `clam ask` runs without your chat's history: the plan must carry what it needs. Big or multi-step work on the other
+  account is better done there (`clam switch`).
+- Automatic move was tested with stubs, not yet in a real chat.
 
 ## Test
 

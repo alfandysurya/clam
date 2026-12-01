@@ -196,7 +196,7 @@ Two skills come with clam, so you can ask in plain words.
 | "share this project between accounts" | `clam memory share` |
 | "forget that chat" | `clam memory forget <ID>` (asks first) |
 | "sync my chats" | `clam sync` |
-| "what's in DATA-123?" on an account without Atlassian | `clam route atlassian mcp`, then `clam ask atlassian mcp --tools getJiraIssue "..."` |
+| "what's in PROJ-123?" on an account without Atlassian | `clam route atlassian mcp`, then `clam ask atlassian mcp --tools getJiraIssue "..."` |
 
 When this chat's account does not have a connector, Claude runs the request on the account that has it
 (`clam ask`) instead of asking you to reconnect it or moving the chat.

@@ -660,7 +660,7 @@ class Route(Base):
         return rc, out.getvalue(), calls
 
     def test_ask_loads_only_the_named_read_tools(self):
-        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "get DATA-1"])
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "get PROJ-1"])
         argv, env = calls[0]
         self.assertEqual(rc, 0)
         self.assertEqual(env[ca.VAR], W2)                                       # on the account that has it
@@ -670,7 +670,7 @@ class Route(Base):
         self.assertEqual(allowed, ["mcp__claude_ai_Atlassian_MCP__getJiraIssue"])
         self.assertIn("mcp__claude_ai_Gmail", denied)                            # every other connector left out
         self.assertIn("mcp__claude_ai_Atlassian_MCP__createJiraIssue", denied)  # and the unused tools
-        self.assertEqual(argv[-1], "get DATA-1")
+        self.assertEqual(argv[-1], "get PROJ-1")
         self.assertIn("DONE", out)
         self.assertIn("9k tokens there", out)
 
