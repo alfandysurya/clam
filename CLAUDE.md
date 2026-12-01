@@ -15,7 +15,8 @@ When the user asks to install, set up, update or remove claude-accounts on this 
    `claude2 auth login`, and to sign in with the second account. A private browser window avoids
    signing in with the first account by mistake.
 3. Check: `claude-accounts doctor`. Every line must be OK; "logins are separate" proves it works.
-4. Tell the user to restart open Claude sessions to see the status line.
+4. Tell the user to restart open Claude sessions to see the status line and load the `switch-account` skill
+   ("switch to work", "which account am I on?").
 
 Remove: `claude-accounts uninstall` (logins stay; `claude2 auth logout` removes the second one).
 

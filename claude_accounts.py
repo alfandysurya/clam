@@ -7,6 +7,9 @@
   claude-accounts install     link claude2, set the status line
   claude-accounts uninstall   undo install (logins and ~/.claude stay)
   claude-accounts doctor      check that the two logins are still separate
+  claude-accounts status      which account this session uses, usage of both
+  claude-accounts switch [claude|claude2|personal|work|other|best] [--new] [--print]
+                              open the other account in a new terminal window on a copy of this chat
   claude-accounts             status line (reads Claude Code's JSON on stdin)
 
 Usage numbers:
@@ -20,6 +23,7 @@ Usage numbers:
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -33,6 +37,7 @@ ACCOUNTS = [("claude", "personal", ""), ("claude2", "work", os.path.join(HOME, "
 STATE = os.path.join(HOME, ".claude", "account-usage")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 BIN = os.path.join(HOME, ".local", "bin")
+SKILLS = os.path.join(HOME, ".claude", "skills")
 REPO = os.path.dirname(os.path.realpath(__file__))
 WINDOWS = (("5h", "five_hour"), ("7d", "seven_day"))
 PROBE_EVERY = 15 * 60   # usage endpoint is rate limited per login; 429 after ~7 calls in 15 min
@@ -236,6 +241,78 @@ def statusline(stdin, env, now, probes=True):
     return "\n".join(out)
 
 
+# ---------- switch ----------
+
+def usage_score(d, now):
+    """Highest share used across live windows; unknown counts as half used."""
+    ws = [window((d or {}).get(k)) for _, k in WINDOWS]
+    ws = [w for w in ws if w]
+    if not ws:
+        return 50
+    return max(w["used_percentage"] if w["resets_at"] > now else 0 for w in ws)
+
+
+def pick(target, me, now, loads=None):
+    loads = loads or load
+    names = {}
+    for n, label, _ in ACCOUNTS:
+        names[n] = names[label] = n
+    target = (target or "other").lower()
+    if target == "other":
+        return next(n for n, _, _ in ACCOUNTS if n != me)
+    if target == "best":
+        return min((n for n, _, _ in ACCOUNTS), key=lambda n: (usage_score(loads(n), now), n == me))
+    if target not in names:
+        sys.exit("unknown account %r: use one of %s, other, best" % (target, ", ".join(sorted(names))))
+    return names[target]
+
+
+def switch_command(target, cwd, session, new):
+    if target == ACCOUNTS[0][0]:   # default login: drop the variable in case the shell exports it
+        args = ["env", "-u", VAR, shutil.which("claude") or os.path.join(BIN, "claude")]
+    else:
+        args = [os.path.join(BIN, target)]
+    if not new:
+        args += (["--resume", session] if session else ["--continue"]) + ["--fork-session"]
+    return "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in args))
+
+
+def applescript(term, cmd):
+    q = '"%s"' % cmd.replace("\\", "\\\\").replace('"', '\\"')
+    if term == "Apple_Terminal":
+        return 'tell application "Terminal"\nactivate\ndo script %s\nend tell' % q
+    if term == "iTerm.app":
+        return ('tell application "iTerm"\nactivate\nif (count of windows) = 0 then\ncreate window with default profile\n'
+                'else\ntell current window to create tab with default profile\nend if\n'
+                'tell current session of current window to write text %s\nend tell' % q)
+    return None
+
+
+def switch(argv):
+    new = "--new" in argv
+    target = next((a for a in argv if not a.startswith("--")), "other")
+    me, now = active(os.environ), time.time()
+    to = pick(target, me, now)
+    label = dict((n, l) for n, l, _ in ACCOUNTS)[to]
+    if to == me:
+        return print("Already on %s (%s). Nothing to do." % (to, label))
+    cmd = switch_command(to, os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID"), new)
+    what = "a new chat" if new else "a copy of this chat (the whole chat is sent to that account)"
+    script = applescript(os.environ.get("TERM_PROGRAM", ""), cmd) if "--print" not in argv else None
+    if script and subprocess.run(["osascript", "-e", script], capture_output=True).returncode == 0:
+        print("Opened %s (%s) in a new terminal window with %s.\nThis session is unchanged; close it with /exit." % (to, label, what))
+    else:
+        print("Run this in a terminal to open %s (%s) with %s:\n  %s" % (to, label, what, cmd))
+    print(status(now))
+
+
+def status(now):
+    """Plain-text usage of both accounts, this session's account marked."""
+    me = active(os.environ)
+    out = "\n".join(line(n, l, load(n), n == me, now) for n, l, _ in ACCOUNTS)
+    return re.sub(r"\x1b\[[0-9;]*m", "", out)
+
+
 # ---------- doctor / install ----------
 
 def keychain_service(folder):
@@ -361,6 +438,8 @@ def install(force=False):
     os.makedirs(BIN, exist_ok=True)
     for name in [a[0] for a in ACCOUNTS[1:]] + ["claude-accounts"]:
         link(os.path.join(REPO, "bin", name), os.path.join(BIN, name))
+    os.makedirs(SKILLS, exist_ok=True)
+    link(os.path.join(REPO, "skills", "switch-account"), os.path.join(SKILLS, "switch-account"))
     old = os.path.join(HOME, ".claude", "statusline-accounts.py")   # earlier one-file version
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
@@ -376,6 +455,9 @@ def uninstall():
         p = os.path.join(BIN, name)
         if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
             os.unlink(p)
+    p = os.path.join(SKILLS, "switch-account")
+    if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
+        os.unlink(p)
     set_statusline(None)
     shutil.rmtree(STATE, ignore_errors=True)
     print("Removed commands and status line. Logins kept: second login is Keychain item %r."
@@ -386,6 +468,10 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "probe":
         return probe(argv[2], argv[3])
+    if cmd == "switch":
+        return switch(argv[2:])
+    if cmd == "status":
+        return print(status(time.time()))
     if cmd == "doctor":
         return doctor()
     if cmd == "install":

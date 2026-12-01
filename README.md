@@ -35,6 +35,22 @@ Exit Claude (`/exit` or `Ctrl+C` twice), then run `claude` or `claude2` in the t
 last chat in this folder on the other account. That sends the whole chat to the other account.
 Two terminal tabs can run both accounts at once.
 
+## Switch by prompt (skill)
+
+Install also adds the `switch-account` skill (shared by both accounts). In any Claude session say:
+
+| Say | Does |
+|---|---|
+| "switch to work" / "switch to personal" / "switch account" | opens the other account in a new terminal window, same folder, on a copy of this chat |
+| "switch to work, new chat" | same, but a fresh chat |
+| "switch to the account with more usage" | picks the account with the most room in its 5h and 7d windows |
+| "which account am I on?" | shows `claude-accounts status` |
+
+A running session cannot change its login, so switching always starts a new session; the old one stays until you
+`/exit` it. Moving a chat sends the whole chat to the other account. Terminal and iTerm open automatically
+(macOS asks once for permission); other terminals, the desktop app and background sessions get the command to paste.
+Same thing by hand: `claude-accounts switch work|personal|other|best [--new] [--print]`.
+
 ## Usage status line
 
 ```

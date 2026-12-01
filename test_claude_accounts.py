@@ -216,5 +216,39 @@ class Settings(Base):
         self.assertEqual(open(p).read(), "{broken")                   # untouched
 
 
+class Switch(Base):
+    def test_pick(self):
+        now = 1000
+        self.assertEqual(ca.pick("other", "claude", now), "claude2")
+        self.assertEqual(ca.pick("", "claude2", now), "claude")
+        self.assertEqual(ca.pick("other", None, now), "claude")              # unknown login folder
+        self.assertEqual(ca.pick("Work", "claude", now), "claude2")
+        self.assertEqual(ca.pick("personal", "claude2", now), "claude")
+        self.assertEqual(ca.pick("claude2", "claude", now), "claude2")
+        with self.assertRaises(SystemExit):
+            ca.pick("bogus", "claude", now)
+
+    def test_pick_best(self):
+        now = 1000
+        u = {"claude": {"five_hour": w(90, 5000)}, "claude2": {"five_hour": w(30, 5000), "seven_day": w(40, 9e9)}}
+        self.assertEqual(ca.pick("best", "claude", now, u.get), "claude2")
+        u["claude"]["five_hour"] = w(90, 500)                                  # window over: counts as 0
+        self.assertEqual(ca.pick("best", "claude2", now, u.get), "claude")
+        self.assertEqual(ca.pick("best", "claude", now, {}.get), "claude2")   # no data: prefer moving
+
+    def test_command(self):
+        c = ca.switch_command("claude2", "/a b/it's", "1234-uuid", False)
+        self.assertEqual(c, "cd '/a b/it'\"'\"'s' && %s --resume 1234-uuid --fork-session" % os.path.join(ca.BIN, "claude2"))
+        self.assertTrue(ca.switch_command("claude", "/x", None, False).endswith("--continue --fork-session"))
+        self.assertIn("env -u %s " % ca.VAR, ca.switch_command("claude", "/x", None, True))
+        self.assertFalse(ca.switch_command("claude2", "/x", "id", True).endswith("--fork-session"))   # --new
+
+    def test_applescript_quoting(self):
+        s = ca.applescript("Apple_Terminal", 'cd "/a\\b" && x')
+        self.assertIn('do script "cd \\"/a\\\\b\\" && x"', s)
+        self.assertIn("write text", ca.applescript("iTerm.app", "x"))
+        self.assertIsNone(ca.applescript("vscode", "x"))                       # unknown terminal: print instead
+
+
 if __name__ == "__main__":
     unittest.main()
