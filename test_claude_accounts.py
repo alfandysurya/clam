@@ -513,6 +513,12 @@ class Move(Base):
         self.assertEqual(d["accounts"][0]["five_hour"], None)        # no data yet
         self.assertEqual(d["chats"], [{"id": self.ID, "name": "My chat", "account": "personal"}])
         self.assertIn(work["logged_in"], (True, False))
+        old, ca.SETTINGS = ca.SETTINGS, os.path.join(self.tmp.name, "settings.json")
+        self.addCleanup(setattr, ca, "SETTINGS", old)
+        self.assertEqual(json.loads(ca.snapshot(1000, probes=False))["auto"], {"on": False, "at": None, "limit": None})
+        write(ca.SETTINGS, json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command",
+                                       "command": "py claude_accounts.py auto hook 70 7d"}]}]}}))
+        self.assertEqual(json.loads(ca.snapshot(1000, probes=False))["auto"], {"on": True, "at": 70, "limit": "7d"})
 
     def test_windows_launchers_and_skill_copies(self):
         for name, val in (("BIN", os.path.join(self.root, "winbin")), ("SKILLS", os.path.join(self.root, "winskills"))):

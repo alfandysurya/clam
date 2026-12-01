@@ -654,8 +654,17 @@ def snapshot(now, probes=True):
         synced = os.path.getmtime(os.path.join(STATE, "synced"))
     except OSError:
         synced = None
+    auto = route_module().setting()
     return json.dumps({"now": now, "accounts": accounts, "chats": chats,
-                       "sync": {"on": os.path.isdir(os.path.join(STATE, "sync")), "at": synced}})
+                       "sync": {"on": os.path.isdir(os.path.join(STATE, "sync")), "at": synced},
+                       "auto": {"on": bool(auto), "at": auto and auto[0], "limit": auto and auto[1]}})
+
+
+def route_module():
+    sys.path.insert(0, REPO)   # -I leaves the script's own folder out
+    sys.modules.setdefault("claude_accounts", sys.modules[__name__])
+    import claude_route
+    return claude_route
 
 
 def logged_in(folder):
@@ -1045,10 +1054,7 @@ def main(argv):
     if cmd == "switch":
         return switch(argv[2:])
     if cmd in ("route", "ask", "auto"):
-        sys.path.insert(0, REPO)
-        sys.modules.setdefault("claude_accounts", sys.modules[__name__])
-        import claude_route
-        return claude_route.main(argv[1:])
+        return route_module().main(argv[1:])
     if cmd == "start":
         return start_chat(argv[2:])
     if cmd == "memory":

@@ -221,6 +221,8 @@ clam menubar off   # remove it
   a limit that was above 85% resets.
 - **Health:** a seal at the top right is green when `clam doctor` passes, orange or red otherwise (hover for the
   reason). Checked when the panel opens, at most every 10 minutes.
+- **Auto move** row: whether `clam auto` is on, at which level and limit ("at 70% weekly"), and which account has
+  passed it ("· personal over"). Hover for the rule; change it with `clam auto on --at N --limit 7d|5h|higher`.
 - **Sync chats** indexes this Mac's chats and sends/gets notes with your other devices (see Chat memory). Same as
   `clam sync`, or say "sync my chats".
 - **Log in** opens Terminal with `clam login <account>` (the browser sign-in needs it). **Log out** asks first, then

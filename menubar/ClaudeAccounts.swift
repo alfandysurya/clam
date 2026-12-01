@@ -18,7 +18,16 @@ struct Account: Decodable, Identifiable {
 struct Chat: Decodable, Identifiable { let id: String; let name: String; let account: String }
 struct Sync: Decodable { let on: Bool; let at: Double? }
 struct Health: Decodable { let ok: Bool; let problems: [String] }
-struct Snapshot: Decodable { let now: Double; let accounts: [Account]; let chats: [Chat]; let sync: Sync? }
+struct Auto: Decodable { let on: Bool; let at: Int?; let limit: String? }
+struct Snapshot: Decodable { let now: Double; let accounts: [Account]; let chats: [Chat]; let sync: Sync?; let auto: Auto? }
+
+// "at 70% weekly · personal over": what clam auto watches, and which account has passed it.
+func autoText(_ au: Auto, _ accounts: [Account]) -> String {
+    guard au.on, let at = au.at else { return "off · clam auto on" }
+    let lim = au.limit ?? "higher"
+    let over = accounts.filter { $0.logged_in != false && $0.use(lim) >= Double(at) }.map { $0.title }
+    return "at \(at)% " + (lim == "7d" ? "weekly" : lim == "5h" ? "5-hour" : "of 5h/7d") + (over.isEmpty ? "" : " · " + over.joined(separator: ", ") + " over")
+}
 
 // Orange, not yellow: yellow is unreadable on a light menu bar and light panel.
 func color(_ p: Double) -> Color { p < 60 ? .green : p < 85 ? .orange : .red }
@@ -323,6 +332,16 @@ struct Panel: View {
                     Spacer()
                     Text(s.sync?.on == true ? "synced " + ago(s.sync?.at).replacingOccurrences(of: "live", with: "just now") : "off · clam memory sync <repo>").font(.system(size: 10)).foregroundStyle(.secondary)
                 }.font(.system(size: 12)).buttonStyle(.plain)
+                if let au = s.auto {
+                    HStack(spacing: 6) {
+                        Label("Auto move", systemImage: "arrow.left.arrow.right.circle")
+                            .foregroundStyle(au.on ? Color.accentColor : Color.secondary)
+                        Spacer()
+                        Text(autoText(au, s.accounts)).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }.font(.system(size: 12))
+                    .help(au.on ? "When a reply ends and a background chat's account is at \(au.at ?? 90)% or more, and the other is under \(max(0, (au.at ?? 90) - 10))%, the chat moves there. Change: clam auto on --at N --limit 7d|5h|higher. Off: clam auto off"
+                                : "Off: chats stay on their account. Turn on: clam auto on --at 70 --limit 7d")
+                }
             } else {
                 ProgressView().controlSize(.small).padding()
             }

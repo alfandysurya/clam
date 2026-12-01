@@ -45,6 +45,7 @@ Remove: `clam menubar off`.
 | Chat row | Copy | Click the row: copies `claude attach <ID>`; the ID turns into "Copied". |
 | | Move (arrows icon) | Moves the chat to the other account after asking (same as `clam switch <account> --session <ID>`). Spinner while moving; a notification with the result or the reason it did not move. |
 | Sync row | Sync chats | Indexes this Mac's chats and sends/gets notes with your other devices (same as `clam sync`). The icon spins while it runs; shows when it last synced. Gray when sync is not set up. |
+| Auto move row | Automatic move | Whether `clam auto` is on, its level and limit ("at 70% weekly"), and which account has passed it ("· personal over"). Hover for the rule. |
 | Bottom row | Menu bar pickers | What the icon shows, and which limit (see Icon). Remembered. |
 | | Quit (power icon) | Closes the app until your next login. |
 
