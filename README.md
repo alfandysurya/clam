@@ -233,7 +233,13 @@ left out. The calls in between and their raw data stay there; only the answer co
 | The same request again within 30 minutes | 0 | instant |
 
 - **Changing data** (create, edit, comment, transition, send): those tools load only with `--write`, and Claude asks
-  you first. Without `--tools`, only the connector's read tools load.
+  you first. Without `--tools`, only the connector's read tools load. A tool counts as read only if its name starts
+  with a read verb (get, list, search, ...) and has no change verb in it (`getAndUpdate` needs `--write`). It is a
+  guess from the name, the only thing Claude Code tells clam, so it errs toward asking.
+- **Connector changed:** when a tool named in the plan did not load, clam renews the tool list and tries once more.
+- **Claude Code changed:** `clam doctor` warns when the tool list is over 2 days old, was made on another Claude Code
+  version, or had connectors still connecting (the menu bar health seal turns orange). `clam route --refresh` checks
+  routing again.
 - **Limits per call:** 90 seconds, 1,500 characters of answer in the chat, the rest in the saved file (`--timeout`,
   `--model`, `--account` to override).
 - **Which account:** the one that has the connector connected; if both, the one with the most usage left.

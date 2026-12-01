@@ -662,7 +662,7 @@ class Route(Base):
         with self.assertRaises(SystemExit):
             self.r.find(self.cat, "slack")
 
-    def run_ask(self, args, result="DONE", code=0):
+    def run_ask(self, args, result="DONE", code=0, loaded=None):
         calls = []
 
         class P:
@@ -671,7 +671,8 @@ class Route(Base):
                 s.returncode = code
 
             def communicate(s, timeout=None):
-                lines = [{"type": "assistant", "message": {"content": [
+                init = [{"type": "system", "subtype": "init", "tools": loaded.pop(0)}] if loaded else []
+                lines = init + [{"type": "assistant", "message": {"content": [
                              {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Atlassian_MCP__getJiraIssue"}]}},
                          {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": [
                              {"type": "text", "text": json.dumps({"key": "PROJ-1", "body": "line one\nline two"})}]}]}},
@@ -718,6 +719,53 @@ class Route(Base):
         self.assertEqual(len(calls), 1)
         rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="FAILED: no access")
         self.assertNotIn("[saved:", out)                                         # a failure is never reused
+
+    def test_ask_renews_the_catalog_when_a_tool_is_gone(self):
+        renewed = []
+        self.addCleanup(setattr, self.r, "refresh", self.r.refresh)
+        self.r.refresh = lambda: renewed.append(1)
+        tool = "mcp__claude_ai_Atlassian_MCP__getJiraIssue"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):                                    # gone, then back after renewing
+            rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "a"], loaded=[[], [tool]])
+        self.assertEqual((rc, len(calls), renewed), (0, 2, [1]))
+        self.assertIn("trying again", err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()):                          # still gone: one retry, then FAILED
+            rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "b"], loaded=[[], []])
+        self.assertEqual((rc, len(calls)), (1, 2))
+        self.assertIn("FAILED: claude.ai Atlassian MCP does not have getJiraIssue now", out)
+
+    def test_write_guard(self):
+        for t in ("getJiraIssue", "listJiraIssueComments", "search_threads", "atlassianUserInfo", "executeRead"):
+            self.assertTrue(self.r.is_read(t), t)
+        for t in ("getAndUpdateIssue", "list_and_delete", "createJiraIssue", "batch_update", "executeWrite",
+                  "addOrEditJiraIssueComment", "sync", "atlassianHome"):
+            self.assertFalse(self.r.is_read(t), t)
+
+    def test_doctor_catalog_health(self):
+        old = time.time() - 3 * 86400
+        write(self.r.path(), json.dumps({"claude2": {"at": time.time(), "version": "2.1.333", "servers": self.cat["claude2"]["servers"]}}))
+        self.assertEqual(self.r.health("2.1.333")[0][0], "OK")
+        self.assertIn("now 2.1.400", self.r.health("2.1.400")[0][1])                # Claude Code updated
+        write(self.r.path(), json.dumps({"claude2": {"at": old, "version": "2.1.333", "servers": {}}}))
+        self.assertIn("not renewed for 3 days", self.r.health("2.1.333")[0][1])
+        write(self.r.path(), json.dumps({"claude2": {"at": time.time(), "pending": 4, "servers": {}}}))
+        self.assertIn("still connecting", self.r.health(None)[0][1])
+        os.unlink(self.r.path())
+        self.assertEqual(self.r.health(None)[0][0], "WARN")
+
+    def test_output_works_on_windows_character_set(self):
+        buf = io.BytesIO()
+        old = sys.stdout
+        sys.stdout = io.TextIOWrapper(buf, encoding="cp1252")
+        try:
+            ca.utf8_output()
+            print("▶ █")
+            sys.stdout.flush()
+            got = buf.getvalue()
+        finally:
+            sys.stdout = old
+        self.assertEqual(got.decode("utf-8").strip(), "▶ █")
 
     def test_ask_never_changes_data_without_write(self):
         with self.assertRaises(SystemExit):

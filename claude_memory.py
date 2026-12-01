@@ -308,7 +308,7 @@ def hook(stdin, env):
     text = ""
     if d.get("source") in ("startup", "clear"):
         text = digest(recent(c, project, account, session))
-    subprocess.Popen([sys.executable, "-I", os.path.join(ca.REPO, "claude_accounts.py"), "memory", "index"], cwd=ca.HOME,
+    subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.join(ca.REPO, "claude_accounts.py"), "memory", "index"], cwd=ca.HOME,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     if not text:
         return ""

@@ -19,7 +19,7 @@ You need on every platform:
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code/setup), logged in with your first (personal) account.
 - git.
-- Python 3.6 or newer.
+- Python 3.7 or newer.
 
 ## macOS
 

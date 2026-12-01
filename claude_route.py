@@ -31,9 +31,20 @@ SYSTEM = ("You run a tool plan for another agent. Follow the plan, chaining call
           "long data: if the plan asks for full text, long lists or tables, reply SAVED: and a summary of at most two "
           "lines. Otherwise reply with only what the plan asks for, as short as possible: no greeting, no explanation, "
           "no notes about tools, connections or deprecations. If a needed call fails, reply FAILED: and the reason.")
-# Without --write only tools that look read-only are loaded. ponytail: name heuristic; an odd read tool needs --write.
+# Without --write only tools that look read-only are loaded: the name must start with a read verb (or end in Info) and
+# have no change verb as a word in it, so getAndUpdate or list_and_delete need --write. ponytail: names are all clam
+# sees; Claude Code does not pass on the MCP readOnlyHint, which would be the real answer.
 READ = re.compile(r"^(get|search|list|fetch|read|query|find|lookup|view|show|describe|discover|retrieve|download|count"
                   r"|check)|info$|^executeread$", re.I)
+CHANGE = {"add", "append", "apply", "approve", "archive", "assign", "cancel", "close", "comment", "copy", "create",
+          "delete", "destructive", "draft", "edit", "forward", "insert", "invite", "label", "mark", "merge", "move",
+          "patch", "post", "publish", "put", "reject", "remove", "rename", "reopen", "replace", "reply", "send", "set",
+          "share", "submit", "transition", "trash", "update", "upload", "upsert", "write"}
+
+
+def is_read(tool):
+    words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", tool)}
+    return bool(READ.search(tool)) and not words & CHANGE
 AUTO_EVENT = "Stop"
 
 
@@ -117,18 +128,20 @@ def refresh(tries=4):
     those accounts, keeping each connector's tools from whichever try had them."""
     old = load()
     cat = {n: dict(old[n], servers=dict(old[n].get("servers", {}))) for n in old}
-    todo, got = [n for n, _, _ in ca.ACCOUNTS], set()
+    todo, got, version = [n for n, _, _ in ca.ACCOUNTS], set(), claude_version()
     for _ in range(tries):
         for n, servers in listing(todo).items():
             if servers is None:   # not logged in, or Claude Code failed: keep what we knew
                 continue
             got.add(n)
             prev = (cat.get(n) or {}).get("servers", {})
-            cat[n] = {"at": time.time(), "servers": merge(prev, servers)}
+            cat[n] = {"at": time.time(), "version": version, "servers": merge(prev, servers)}
         todo = [n for n in todo if n in got and any(s["status"] == "pending" and not s["tools"]
                                                     for s in cat[n]["servers"].values())]
         if not todo:
             break
+    for n in got:   # still connecting after every try: the start-up wait may no longer work
+        cat[n]["pending"] = sum(1 for s in cat[n]["servers"].values() if s["status"] == "pending" and not s["tools"])
     os.makedirs(ca.STATE, mode=0o700, exist_ok=True)
     tmp = path() + ".tmp"
     with open(tmp, "w") as f:
@@ -137,13 +150,46 @@ def refresh(tries=4):
     return cat
 
 
+def claude_version():
+    try:
+        r = subprocess.run([exe(), "--version"], capture_output=True, text=True, timeout=30, env=ca.clean_env())
+        return (r.stdout.split() or [None])[0]
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def health(version):
+    """For clam doctor: is the connector catalog current, made on this Claude Code, and complete?"""
+    cat = load()
+    if not cat:
+        return [("WARN", "connector catalog not made yet: run clam route --refresh")]
+    out = []
+    for n, c in sorted(cat.items()):
+        age = time.time() - (c.get("at") or 0)
+        on = sum(1 for s in c.get("servers", {}).values() if s.get("status") == "connected")
+        who = ca.label_of(n)
+        if age > 2 * CATALOG_TTL:
+            out.append(("WARN", "%s connector list not renewed for %d days: Claude Code may have changed how it lists "
+                                "tools. Run clam route --refresh" % (who, age // 86400)))
+        elif version and c.get("version") and c["version"] != version:
+            out.append(("WARN", "%s connector list was made on Claude Code %s, now %s: run clam route --refresh to "
+                                "check routing still works" % (who, c["version"], version)))
+        elif c.get("pending"):
+            out.append(("WARN", "%s: %d connectors were still connecting when listed; the start-up wait may no longer "
+                                "work. Run clam route --refresh" % (who, c["pending"])))
+        else:
+            out.append(("OK", "%s connectors: %d connected (listed %s ago on Claude Code %s)" % (
+                who, on, ca.ago(int(age)), c.get("version") or "?")))
+    return out
+
+
 def catalog():
     """Saved catalog; made now when missing, renewed in the background when older than a day."""
     cat = load()
     if not cat:
         return refresh()
     if any(time.time() - (c.get("at") or 0) > CATALOG_TTL for c in cat.values()):
-        subprocess.Popen([sys.executable, "-I", os.path.join(ca.REPO, "claude_accounts.py"), "route", "--refresh"],
+        subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.join(ca.REPO, "claude_accounts.py"), "route", "--refresh"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, env=ca.clean_env())
     return cat
@@ -194,7 +240,7 @@ def route(args):
             return print("%s is not connected on any account (%s). Connect it at claude.ai, Settings, Connectors."
                          % (name, ", ".join("%s: %s" % (ca.label_of(n), s["status"]) for n, s in per.items())))
         tools = per[ok[0]]["tools"]
-        read = [t for t in tools if READ.search(t)]
+        read = [t for t in tools if is_read(t)]
         print("%s: %s%s." % (name, " and ".join(ca.label_of(n) for n in ok),
                              " (%s has more usage left)" % ca.label_of(ok[0]) if len(ok) > 1 else ""))
         print("read: " + ", ".join(read))
@@ -226,7 +272,9 @@ def command(k, tools, all_tools, cat, plan, model):
     return args + ["--", plan]
 
 
-def ask(args):
+def ask(args, retried=False):
+    original = list(args)
+
     def opt(flag, default=None):
         if flag in args:
             i = args.index(flag)
@@ -260,8 +308,8 @@ def ask(args):
         if unknown:
             sys.exit("%s has no tool %s. Its tools: clam route %s" % (name, ", ".join(unknown), query))
     if not write:
-        blocked = [t for t in tools if not READ.search(t)]
-        tools = [t for t in tools if READ.search(t)]
+        blocked = [t for t in tools if not is_read(t)]
+        tools = [t for t in tools if is_read(t)]
         if not tools:
             sys.exit("%s may change data: ask the user first, then add --write" % ", ".join(blocked))
     saved = os.path.join(results_dir(), hashlib.sha256(json.dumps([to, k, sorted(tools), plan, model]).encode())
@@ -282,7 +330,13 @@ def ask(args):
         p.communicate()
         log(to, k, len(tools), model, time.time() - started, 0, False)
         sys.exit("clam ask: no answer from %s on %s after %d s. Try again, or ask for less." % (name, ca.label_of(to), timeout))
-    results, d = parse_stream(out)
+    results, d, loaded = parse_stream(out)
+    gone = [t for t in tools if loaded is not None and "mcp__%s__%s" % (k, t) not in loaded]
+    if gone and not retried:   # the connector changed since the catalog was made: renew it, try once more
+        sys.stderr.write("clam: %s no longer has %s as listed; renewing the tool list and trying again\n"
+                         % (name, ", ".join(gone)))
+        refresh()
+        return ask(original, retried=True)
     if d is None:
         log(to, k, len(tools), model, time.time() - started, 0, False)
         sys.exit("clam ask failed: " + (err or out).strip()[-300:])
@@ -290,7 +344,9 @@ def ask(args):
     tokens = sum(u.get(x) or 0 for x in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
                                          "output_tokens"))
     answer = (d.get("result") or "").strip()
-    good = not d.get("is_error") and not answer.startswith("FAILED")
+    good = not d.get("is_error") and not answer.startswith("FAILED") and not gone
+    if gone:
+        answer = "FAILED: %s does not have %s now. Its tools: clam route %s" % (name, ", ".join(gone), query)
     log(to, k, len(tools), model, time.time() - started, tokens, good)
     text = "# clam ask: %s on %s, %s\n\nPlan: %s\n\n## Answer\n\n%s\n\n## Tool results\n" % (
         name, ca.label_of(to), time.strftime("%Y-%m-%d %H:%M"), plan, answer)
@@ -308,14 +364,16 @@ def ask(args):
 
 def parse_stream(out):
     """Claude Code's step-by-step output: every tool result as it came from the connector, and the final event."""
-    names, results, final = {}, [], None
+    names, results, final, loaded = {}, [], None, None
     for line in out.splitlines():
         try:
             r = json.loads(line)
         except ValueError:
             continue
         content = (r.get("message") or {}).get("content")
-        if r.get("type") == "assistant" and isinstance(content, list):
+        if r.get("type") == "system" and r.get("subtype") == "init":
+            loaded = set(r.get("tools") or [])
+        elif r.get("type") == "assistant" and isinstance(content, list):
             for c in content:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
                     names[c.get("id")] = (c.get("name") or "tool").split("__")[-1]
@@ -328,7 +386,7 @@ def parse_stream(out):
                     results.append((names.get(c.get("tool_use_id"), "tool"), readable(str(body or ""))))
         elif r.get("type") == "result":
             final = r
-    return results, final
+    return results, final, loaded
 
 
 def readable(body):

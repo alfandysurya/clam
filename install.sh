@@ -10,10 +10,10 @@ DIR="${CLAUDE_ACCOUNTS_DIR:-$HOME/.local/share/clam}"
 
 PY=
 for p in python3 python py; do   # Windows (Git Bash): python3 may be a Microsoft Store stub that does not run
-  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then PY=$(command -v "$p"); break; fi
+  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 7))' 2>/dev/null; then PY=$(command -v "$p"); break; fi
 done
 if [ -z "$PY" ]; then
-  echo "python3 (3.6 or newer) is required. macOS: xcode-select --install. Windows: python.org installer" >&2; exit 1
+  echo "python3 (3.7 or newer) is required. macOS: xcode-select --install. Windows: python.org installer" >&2; exit 1
 fi
 
 HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
@@ -27,5 +27,5 @@ else
   git clone -q "$URL" "$DIR"
 fi
 
-"$PY" -I "$DIR/claude_accounts.py" install "$@"
+"$PY" -I -X utf8 "$DIR/claude_accounts.py" install "$@"
 command -v claude >/dev/null || echo "Claude Code is not on PATH yet: install it first, then run clam doctor."

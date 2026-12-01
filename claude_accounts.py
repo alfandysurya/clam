@@ -195,7 +195,7 @@ def spawn_probe(name, now):
     if not p:
         return
     try:
-        subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "probe", name, p],
+        subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.realpath(__file__), "probe", name, p],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, cwd=STATE)
     except OSError:
@@ -789,10 +789,12 @@ def doctor(as_json=False):
         cmd = json.load(open(SETTINGS)).get("statusLine", {}).get("command", "")
     except (OSError, ValueError, AttributeError):
         cmd = ""
-    say("OK" if __file__.split("/")[-1] in cmd and REPO in cmd else "WARN", "status line: %s" % (cmd or "not set"))
+    say("OK" if os.path.basename(__file__) in cmd and REPO in cmd else "WARN", "status line: %s" % (cmd or "not set"))
     for name, _, _ in ACCOUNTS[1:]:
         p = shutil.which(name)
-        say("OK" if p and os.path.realpath(p).startswith(REPO) else "WARN", "%s on PATH: %s" % (name, p))
+        say("OK" if p and ours_file(p) else "WARN", "%s on PATH: %s" % (name, p))
+    for ok, msg in route_module().health(route_module().claude_version()):
+        say(ok, msg)
     for d in sorted(os.listdir(STATE)) if os.path.isdir(STATE) else []:
         if d.startswith("moving-"):
             say("FAIL", "a move was cut off; its files are in %s" % os.path.join(STATE, d))
@@ -858,7 +860,7 @@ def set_statusline(value, force=False):
 
 
 def own_command(args=""):
-    return ("%s -I %s %s" % (shlex.quote(status_python()), shlex.quote(os.path.join(REPO, "claude_accounts.py")), args)).strip()
+    return ("%s -I -X utf8 %s %s" % (shlex.quote(status_python()), shlex.quote(os.path.join(REPO, "claude_accounts.py")), args)).strip()
 
 
 def status_python():
@@ -969,8 +971,8 @@ def windows_install():
             sh = "#!/bin/sh\n# %s\n%s='%s' exec claude \"$@\"\n" % (MARK, VAR, folder)
             cmd = "@rem %s\r\n@set \"%s=%s\"\r\n@claude %%*\r\n" % (MARK, VAR, folder)
         else:
-            sh = "#!/bin/sh\n# %s\nexec '%s' -I '%s' \"$@\"\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
-            cmd = "@rem %s\r\n@\"%s\" -I \"%s\" %%*\r\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
+            sh = "#!/bin/sh\n# %s\nexec '%s' -I -X utf8 '%s' \"$@\"\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
+            cmd = "@rem %s\r\n@\"%s\" -I -X utf8 \"%s\" %%*\r\n" % (MARK, py, os.path.join(REPO, "claude_accounts.py"))
         for path, text in ((os.path.join(BIN, name), sh), (os.path.join(BIN, name + ".cmd"), cmd)):
             if os.path.exists(path) and not ours_file(path):
                 sys.exit("refusing to replace %s: not made by this repo" % path)
@@ -1027,7 +1029,7 @@ def uninstall():
 
 def queue_move(ident, to, prompt=None):
     """A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends."""
-    subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "move", ident, to] + ([prompt] if prompt else []),
+    subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.realpath(__file__), "move", ident, to] + ([prompt] if prompt else []),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=HOME, env=clean_env())
 
@@ -1053,7 +1055,15 @@ def start_chat(args):
     os.execve(exe, [exe] + args, env)
 
 
+def utf8_output():
+    """Windows writes to a terminal or pipe in its own character set (cp1252), which has no ▶ or █: use UTF-8."""
+    for stream in (sys.stdout, sys.stderr):
+        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv):
+    utf8_output()
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "sync":   # short for memory sync
         argv, cmd = ["", "memory", "sync"] + argv[2:], "memory"

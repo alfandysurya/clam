@@ -143,7 +143,7 @@ signed `clam`; devices are named by a random ID.
 |---|---|
 | `clam install` | Links `claude2` and `clam` into `~/.local/bin`, links the skills, sets the status line. Safe to run again. `--force` replaces a status line it did not make. On Windows: launchers instead of links (not yet tested). |
 | `clam uninstall` | Removes commands, skills, status line, memory notes and index, menu bar app, usage cache. Logins and chats stay. |
-| `clam doctor` | Checks both logins, that they are separate, the status line and the commands. `--json` for programs. |
+| `clam doctor` | Checks both logins, that they are separate, the status line, the commands and the connector tool list. `--json` for programs. |
 | `clam menubar` / `clam menubar off` | Build and start the menu bar app / remove it. |
 
 ## Auto-routing
@@ -167,7 +167,10 @@ small model runs it elsewhere. The calls in between and their raw data stay ther
 - Only the tools named in `--tools` are loaded; every other connector and tool is left out. Without `--tools`, all
   read tools of that connector.
 - Claude Code's own instructions, hooks and skills are left out; the small model gets a short instruction instead.
-- Tools that change data (create, edit, comment, send) are loaded only with `--write`. Claude asks you first.
+- Tools that change data (create, edit, comment, send) are loaded only with `--write`. Claude asks you first. A tool
+  counts as read only if its name starts with a read verb and has no change verb in it.
+- A tool named in the plan that did not load (the connector changed): clam renews the tool list and tries once more.
+- `clam doctor` checks the tool list: renewed in the last 2 days, made on this Claude Code version, complete.
 - At most 90 seconds. Answers longer than 1,500 characters are cut in the chat; everything is in the saved file.
 - Every answer and the raw connector data are saved to `~/.claude/account-usage/ask/results/` (`600`, deleted after
   7 days), one fact per line so a search returns one line. For full text or lists Haiku replies `SAVED:` with a
