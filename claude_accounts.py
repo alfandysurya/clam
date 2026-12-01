@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Two Claude Code accounts on one Mac, with one shared ~/.claude.
+"""clam (Claude account management): two Claude Code accounts on one Mac, with one shared ~/.claude.
+  (`claude-accounts` is the old name of the `clam` command and still works.)
 
   claude            personal account (default login)
   claude2           work account (own Keychain login, everything else shared)
 
-  claude-accounts install     link claude2, set the status line
-  claude-accounts uninstall   undo install (logins and ~/.claude stay)
-  claude-accounts doctor      check that the two logins are still separate
-  claude-accounts status      which account this session uses, usage of both
-  claude-accounts list        every background chat and the login it uses
-  claude-accounts switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+  clam install     link claude2, set the status line
+  clam uninstall   undo install (logins and ~/.claude stay)
+  clam doctor      check that the two logins are still separate
+  clam status      which account this session uses, usage of both
+  clam list        every background chat and the login it uses
+  clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
                               move this chat (or another) to the other login: same chat, same ID, no copy
-  claude-accounts memory      search past chats, or give new chats notes from them (see: memory help)
+  clam login|logout work      log in to an account (in a normal terminal), or log out of it
+  clam menubar     usage and chats of both accounts in the macOS menu bar (menubar off: remove)
+  clam memory      search past chats, or give new chats notes from them (see: memory help)
 
 Usage numbers:
   - active account: `rate_limits` from every reply (exact, no extra request)
@@ -347,7 +350,7 @@ def find(ref, all_sessions):
         if hits:
             sys.exit("%d sessions match %r, use the ID:\n%s" % (len(hits), ref, "\n".join(
                 "  %s  %-8s  %s" % (s["id"], label_of(job_account(job(s["id"]))), s.get("name")) for s in hits)))
-    sys.exit("no background session matches %r (see: claude-accounts list)" % ref)
+    sys.exit("no background session matches %r (see: clam list)" % ref)
 
 
 def label_of(name):
@@ -505,7 +508,7 @@ def moved_notice(ident, ok, msg, name):
                        capture_output=True)
 
 
-SWITCH_HELP = """claude-accounts switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+SWITCH_HELP = """clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
 
   work, personal    the login to move to (claude2 = work, claude = personal)
   other             the login this chat is not on (default)
@@ -559,7 +562,7 @@ def switch(argv):
         return print("%s is already on %s. Nothing to do." % ("This chat" if s["id"] == mine else s.get("name"), label_of(to)))
     bad = why_not(s, st)
     if bad:
-        sys.exit("Not moved: %s.\nStart a new chat on %s instead: claude-accounts switch %s --new" % (bad, label_of(to), to))
+        sys.exit("Not moved: %s.\nStart a new chat on %s instead: clam switch %s --new" % (bad, label_of(to), to))
     if s["id"] != mine and not idle(s, st):
         sys.exit("Not moved: %r is busy. Try again when it is idle." % s.get("name"))
     if s["id"] != mine:
@@ -586,6 +589,89 @@ def status(now):
     me = active(os.environ)
     out = "\n".join(line(n, l, load(n), n == me, now) for n, l, _ in ACCOUNTS)
     return re.sub(r"\x1b\[[0-9;]*m", "", out)
+
+
+def snapshot(now, probes=True):
+    """Usage of both accounts and the login of every background chat, as JSON for the menu bar app.
+    Refreshes an idle account like the status line does, so the numbers stay current with no chat open."""
+    accounts = []
+    for name, label, folder in ACCOUNTS:
+        d = load(name)
+        if probes and should_probe(d, now):
+            spawn_probe(name, now)
+        a = {"name": name, "label": label, "updated_at": d.get("updated_at"), "logged_in": logged_in(folder)}
+        for _, k in WINDOWS:
+            w = window(d.get(k))
+            a[k] = w if w and w["resets_at"] > now else None
+        accounts.append(a)
+    chats = [{"id": s["id"], "name": s.get("name") or "", "account": label_of(job_account(job(s["id"])))}
+             for s in sessions()]
+    return json.dumps({"now": now, "accounts": accounts, "chats": chats})
+
+
+def logged_in(folder):
+    """Whether this login is saved. Looks only at whether the Keychain item (or Linux login file) exists, never inside."""
+    if sys.platform == "darwin":
+        return subprocess.run(["security", "find-generic-password", "-s", keychain_service(folder)],
+                              capture_output=True).returncode == 0
+    return os.path.exists(os.path.join(folder or os.path.join(HOME, ".claude"), ".credentials.json"))
+
+
+def auth(action, target):
+    """`clam login work` / `clam logout work`: Claude Code's own `auth login|logout` for that account."""
+    if not target:
+        sys.exit("say which account: clam %s work|personal" % action)
+    name = pick(target, None, time.time())
+    folder = dict((n, f) for n, _, f in ACCOUNTS)[name]
+    env = dict(clean_env(), **({VAR: folder} if folder else {}))
+    exe = shutil.which("claude") or os.path.join(BIN, "claude")
+    if action == "login":
+        print("Log in to %s (%s). Sign in with the %s account in the browser." % (label_of(name), name, label_of(name)))
+        os.execve(exe, [exe, "auth", "login"], env)
+    r = subprocess.run([exe, "auth", "logout"], env=env, capture_output=True, text=True)
+    print("Logged out of %s." % label_of(name) if r.returncode == 0 else "Logout failed: " + (r.stdout + r.stderr).strip())
+    return r.returncode
+
+
+# ---------- menu bar app (macOS) ----------
+
+APP = os.path.join(HOME, "Applications", "Clam.app")
+AGENT = os.path.join(HOME, "Library", "LaunchAgents", "local.clam.menubar.plist")
+
+
+def menubar(on):
+    """Build the menu bar app from menubar/ClaudeAccounts.swift and start it now and at login, or remove it."""
+    import plistlib
+    gui = "gui/%d" % os.getuid()
+    if os.path.exists(AGENT):
+        subprocess.run(["launchctl", "bootout", gui, AGENT], capture_output=True)
+        os.unlink(AGENT)
+    if not on:
+        shutil.rmtree(APP, ignore_errors=True)
+        return print("Menu bar app removed.")
+    if sys.platform != "darwin":
+        sys.exit("the menu bar app is for macOS only")
+    if not shutil.which("swiftc"):
+        sys.exit("swiftc not found: run xcode-select --install, then try again")
+    exe = os.path.join(APP, "Contents", "MacOS", "ClaudeAccounts")
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    r = subprocess.run(["swiftc", "-O", "-swift-version", "5", "-o", exe, os.path.join(REPO, "menubar", "ClaudeAccounts.swift")],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("build failed:\n" + r.stderr[-2000:])
+    with open(os.path.join(APP, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": "local.clam.menubar", "CFBundleName": "Clam",
+                       "CFBundleExecutable": "ClaudeAccounts", "CFBundlePackageType": "APPL", "LSUIElement": True,
+                       "ClamCommand": own_command()}, f)
+    subprocess.run(["codesign", "--force", "-s", "-", APP], capture_output=True)
+    os.makedirs(os.path.dirname(AGENT), exist_ok=True)
+    with open(AGENT, "wb") as f:   # starts at login; "Quit" in the menu stays quit until the next login
+        plistlib.dump({"Label": "local.clam.menubar", "ProgramArguments": [exe], "RunAtLoad": True,
+                       "KeepAlive": {"SuccessfulExit": False}, "ProcessType": "Interactive"}, f)
+    r = subprocess.run(["launchctl", "bootstrap", gui, AGENT], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("built %s, but it did not start: %s" % (APP, r.stderr.strip()))
+    print("Menu bar app is running and starts at login. Remove it with: clam menubar off")
 
 
 # ---------- doctor / install ----------
@@ -653,6 +739,8 @@ def doctor():
 def link(src, dst):
     if os.path.islink(dst) and os.path.realpath(dst) == os.path.realpath(src):
         return
+    if os.path.islink(dst) and not os.path.exists(dst) and os.readlink(dst).endswith(os.sep.join(src.split(os.sep)[-2:])):
+        os.unlink(dst)   # our link to a folder that was moved or renamed
     if os.path.lexists(dst):
         old = open(dst, errors="replace").read() if os.path.isfile(dst) else ""
         if 'CLAUDE_SECURESTORAGE_CONFIG_DIR="$HOME/.claude-account2"' not in old:   # not an earlier copy of ours
@@ -727,11 +815,17 @@ def install(force=False):
         if folder:
             os.makedirs(folder, mode=0o700, exist_ok=True)
     os.makedirs(BIN, exist_ok=True)
-    for name in [a[0] for a in ACCOUNTS[1:]] + ["claude-accounts"]:
+    for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
         link(os.path.join(REPO, "bin", name), os.path.join(BIN, name))
     os.makedirs(SKILLS, exist_ok=True)
     for name in os.listdir(os.path.join(REPO, "skills")):
         link(os.path.join(REPO, "skills", name), os.path.join(SKILLS, name))
+    try:   # memory notes on: point the hook at this folder too
+        on = "memory hook" in open(SETTINGS).read()
+    except OSError:
+        on = False
+    if on:
+        main(["", "memory", "on"])
     old = os.path.join(HOME, ".claude", "statusline-accounts.py")   # earlier one-file version
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
@@ -739,13 +833,13 @@ def install(force=False):
         rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
         print("%s is not on PATH. Add this line to %s, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\""
               % (BIN, rc))
-    print("Installed. Restart open Claude sessions, then run: claude-accounts doctor")
+    print("Installed. Restart open Claude sessions, then run: clam doctor")
 
 
 def uninstall():
     if any(d.startswith("moving-") for d in (os.listdir(STATE) if os.path.isdir(STATE) else [])):
         sys.exit("a move was cut off and its files are still in %s: keep or remove them first" % STATE)
-    for name in [a[0] for a in ACCOUNTS[1:]] + ["claude-accounts"]:
+    for name in [a[0] for a in ACCOUNTS[1:]] + ["clam", "claude-accounts"]:
         p = os.path.join(BIN, name)
         if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
             os.unlink(p)
@@ -754,6 +848,8 @@ def uninstall():
         if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
             os.unlink(p)
     set_statusline(None)
+    if os.path.exists(AGENT) or os.path.exists(APP):
+        menubar(False)
     main(["", "memory", "off"])
     shutil.rmtree(STATE, ignore_errors=True)
     print("Removed commands and status line. Logins kept: second login is Keychain item %r."
@@ -781,7 +877,11 @@ def main(argv):
             ok, msg = False, "move failed: %s" % e
         return moved_notice(argv[2], ok, msg, name)
     if cmd == "status":
-        return print(status(time.time()))
+        return print(snapshot(time.time()) if "--json" in argv else status(time.time()))
+    if cmd in ("login", "logout"):
+        return auth(cmd, argv[2] if len(argv) > 2 else None)
+    if cmd == "menubar":
+        return menubar("off" not in argv)
     if cmd == "doctor":
         return doctor()
     if cmd == "install":
@@ -793,7 +893,7 @@ def main(argv):
     try:
         print(statusline(sys.stdin, os.environ, time.time()))
     except Exception as e:   # a status line must never break the session
-        print("claude-accounts: %s" % e)
+        print("clam: %s" % e)
 
 
 if __name__ == "__main__":

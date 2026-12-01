@@ -502,6 +502,38 @@ class Move(Base):
         del os.environ["CLAUDE_CODE_SESSION_ID"]
         self.assertIn("Not inside a chat", self.run_switch("work"))
 
+    def test_snapshot_for_menu_bar(self):
+        os.makedirs(ca.STATE, exist_ok=True)
+        ca.save("claude2", {"updated_at": 5, "five_hour": {"used_percentage": 40, "resets_at": 2000},
+                            "seven_day": {"used_percentage": 70, "resets_at": 500}})
+        d = json.loads(ca.snapshot(1000, probes=False))
+        work = d["accounts"][1]
+        self.assertEqual((work["label"], work["five_hour"]["used_percentage"], work["seven_day"]), ("work", 40, None))
+        self.assertEqual(d["accounts"][0]["five_hour"], None)        # no data yet
+        self.assertEqual(d["chats"], [{"id": self.ID, "name": "My chat", "account": "personal"}])
+        self.assertIn(work["logged_in"], (True, False))
+
+    def test_install_replaces_its_own_broken_link(self):
+        dst = os.path.join(self.root, "link")
+        os.symlink("/moved/away/bin/claude2", dst)
+        ca.link(os.path.join(ca.REPO, "bin", "claude2"), dst)
+        self.assertEqual(os.path.realpath(dst), os.path.realpath(os.path.join(ca.REPO, "bin", "claude2")))
+        os.unlink(dst)
+        os.symlink("/somewhere/else", dst)
+        with self.assertRaises(SystemExit):
+            ca.link(os.path.join(ca.REPO, "bin", "claude2"), dst)
+
+    def test_logout_uses_that_accounts_login(self):
+        out, old = io.StringIO(), sys.stdout
+        sys.stdout = out
+        try:
+            ca.main(["", "logout", "work"])
+        finally:
+            sys.stdout = old
+        self.assertEqual(self.calls()[-1][:2], [["auth", "logout"], W2])
+        with self.assertRaises(SystemExit):
+            ca.main(["", "logout"])
+
     def test_list_shows_login(self):
         self.assertIn("personal  %s  My chat" % self.ID, ca.listing())
 

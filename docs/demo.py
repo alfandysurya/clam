@@ -179,7 +179,7 @@ def connector():
     s.say("add these notes to the team wiki")
     s.out("● This chat is on personal; the wiki connector is on work.", "  Move this chat to work and carry on?")
     s.say("yes")
-    s.out("● " + DIM + 'claude-accounts switch work --then "add these notes to the team wiki"' + OFF, wait=1.8)
+    s.out("● " + DIM + 'clam switch work --then "add these notes to the team wiki"' + OFF, wait=1.8)
     s.items[0] = s.items[0][:1] + (s.t,) + s.items[0][2:]
     s.put(DIM + "Moving the chat ..." + OFF, row=0, until=s.t + 1.8)
     s.t += 1.8
@@ -192,7 +192,7 @@ def connector():
 def chats():
     s = Scene("list", "which chat uses which account", "The list command shows the account of every background chat.")
     s.say("which chats are on work?")
-    s.out("● " + DIM + "claude-accounts list" + OFF, wait=.5)
+    s.out("● " + DIM + "clam list" + OFF, wait=.5)
     s.out(P + "  personal" + OFF + "  8b07d4e5  Holiday plan", P + "  personal" + OFF + "  c2e61f03  Slide template",
           W + "  work    " + OFF + "  3f9a1c20  Quarterly report", W + "  work    " + OFF + "  a91d5b7c  Voucher rules", wait=.8)
     s.out("● Two chats are on work: Quarterly report and Voucher rules.")
@@ -206,13 +206,13 @@ def memory():
               "The same search on the personal account finds nothing until the project is shared.")
     s.out("Chat on " + W + "work" + OFF, wait=.4)
     s.say("what did we decide about voucher rules?")
-    s.out("● " + DIM + "claude-accounts memory search voucher rules" + OFF, wait=.5)
+    s.out("● " + DIM + "clam memory search voucher rules" + OFF, wait=.5)
     s.out("  [a91d5b7c] Voucher rules, 05 Jan 14:20, claude: one voucher per order, 90 days", wait=.6)
     s.out("● One voucher per order, valid for 90 days. Decided on 5 January.", wait=1.6)
     s.skip()
     s.out("Chat on " + P + "personal" + OFF, wait=.4)
     s.say("what did we decide about voucher rules?")
-    s.out("● " + DIM + "claude-accounts memory search voucher rules" + OFF, wait=.5)
+    s.out("● " + DIM + "clam memory search voucher rules" + OFF, wait=.5)
     s.out("  Nothing found in the chats personal can see in this project (try --all-projects)", wait=.6)
     s.write()
 
@@ -220,7 +220,7 @@ def memory():
 def notes():
     s = Scene("notes", "a new chat that already knows", "With memory on, a new chat starts with short notes on the last chats of the project.")
     s.say("turn memory on")
-    s.out("● " + DIM + "claude-accounts memory on" + OFF, "  Memory is on for new chats.", wait=1.4)
+    s.out("● " + DIM + "clam memory on" + OFF, "  Memory is on for new chats.", wait=1.4)
     s.skip()
     s.out(DIM + "New chat. Given to Claude at the start:" + OFF, wait=.3)
     s.out("- [a91d5b7c] Voucher rules, 05 Jan 14:20", "  Last ask: write the rules down",
@@ -235,7 +235,7 @@ def notes():
 def doctor():
     s = Scene("doctor", "health check", "The doctor command checks that the two logins are separate. Every line says OK.")
     ok = "\033[32mOK\033[0m   "
-    s.say("claude-accounts doctor", mark="$ ")
+    s.say("clam doctor", mark="$ ")
     s.out(ok + "claude (personal): logged in, plan pro", ok + "claude Keychain item 'Claude Code-credentials' present",
           ok + "claude2 (work): logged in, plan team", ok + "claude2 Keychain item 'Claude Code-credentials-1a2b3c4d' present",
           ok + "logins are separate", ok + "status line: ...", ok + "claude2 on PATH: ~/.local/bin/claude2",

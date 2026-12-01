@@ -1,6 +1,6 @@
-# claude-accounts
+# clam
 
-Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
+**Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
 
 ![Saying "switch to work" moves the chat from the personal to the work account: same row, same name, same ID](docs/move.svg)
 
@@ -14,8 +14,9 @@ Use two Claude Code accounts (personal and work) on one computer, without `/logi
 | 4 | **Pick the account with more room** | moves the chat to the login with the most usage left | "switch to the account with more usage" |
 | 5 | **Know which chat uses which account** | one list of every background chat | "which chats are on work?" |
 | 6 | **Find past chats** | local search, separated by account | "what did we decide about X?" |
-| 7 | **Start new chats with notes** | short notes on the last 5 chats of the project; off until you turn it on | "turn memory on" |
-| 8 | **Check that it still works** | tests that the two logins are separate | `claude-accounts doctor` |
+| 7 | **Start new chats with notes** | short notes on the last 3 chats of the project; off until you turn it on | "turn memory on" |
+| 8 | **Check that it still works** | tests that the two logins are separate | `clam doctor` |
+| 9 | **Usage in the Mac menu bar** | both accounts' bars and chats, log in and out, without a chat open | `clam menubar` |
 
 ## Examples
 
@@ -50,7 +51,7 @@ An account finds only chats it has run. "Share this project between accounts" op
 
 ### Check that the two logins are separate
 
-![claude-accounts doctor prints OK on every line](docs/doctor.svg)
+![clam doctor prints OK on every line](docs/doctor.svg)
 
 ### A working day with both accounts
 
@@ -81,21 +82,22 @@ written for but not tested, Windows is not supported.
 
 ## Install on a device
 
-Tell Claude Code: **"install github.com/alfandysurya/claude-accounts"**. It follows [CLAUDE.md](CLAUDE.md).
+Tell Claude Code: **"install github.com/alfandysurya/clam"**. Earlier name: claude-accounts; the old
+command `claude-accounts` still works. It follows [CLAUDE.md](CLAUDE.md).
 Or by hand:
 
 ```sh
-git clone https://github.com/alfandysurya/claude-accounts.git ~/.local/share/claude-accounts
-sh ~/.local/share/claude-accounts/install.sh   # links claude2 + claude-accounts into ~/.local/bin, sets the status line
+git clone https://github.com/alfandysurya/clam.git ~/.local/share/clam
+sh ~/.local/share/clam/install.sh   # links claude2 + clam into ~/.local/bin, sets the status line
 claude2 auth login                             # once per device, in a normal terminal, with the second account
-claude-accounts doctor                         # every line OK = the two logins are separate
+clam doctor                         # every line OK = the two logins are separate
 ```
 
 Update: run `install.sh` again. Needs macOS or Linux, Claude Code, git and python3 3.6+ (macOS:
 `xcode-select --install`). Logins are per device: run `claude2 auth login` on each one.
 
 Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
-`claude-accounts uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
+`clam uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
 and saved chats stay.
 
 ## Switch account
@@ -105,12 +107,12 @@ same ID. There is never a copy.
 
 | Say in a chat | Or run | Does |
 |---|---|---|
-| "switch to work" / "switch to personal" | `claude-accounts switch work` | moves this chat when the reply ends |
+| "switch to work" / "switch to personal" | `clam switch work` | moves this chat when the reply ends |
 | "switch to work and push the docs" | `... switch work --then "push the docs"` | moves it, then carries on with the request |
 | "switch to the account with more usage" | `... switch best` | picks the login with the most room left |
 | "move the Report chat to work" | `... switch work --session Report` | moves another background chat (ID or name) |
-| "which account am I on?" | `claude-accounts status` | `▶` marks this chat's login |
-| "which chats are on work?" | `claude-accounts list` | login of every background chat |
+| "which account am I on?" | `clam status` | `▶` marks this chat's login |
+| "which chats are on work?" | `clam list` | login of every background chat |
 | "new chat on work" | `claude2`, or `claude2 --bg "<prompt>"` for the session list | fresh chat |
 
 - **Background chats** (session list): the chat closes for a few seconds, then open the same row again. A
@@ -128,19 +130,43 @@ the chat's temp folder, so that is set aside first and put back. It can also del
 worktree is taken out of the saved state first; the resumed chat claims it again. If the new login fails to start, the chat is put
 back on its old one. Results are in `~/.claude/account-usage/moves.log`.
 
+## Menu bar app (macOS)
+
+```sh
+clam menubar       # build it, start it now and at every login
+clam menubar off   # remove it
+```
+
+![Menu bar app: P 92% W 35% in the menu bar; the menu shows the 5-hour and weekly bars of both accounts and the chats on each](docs/menubar.png)
+
+- The menu bar shows, per account, the higher of the 5-hour and weekly use: `P` personal, `W` work. Yellow from
+  60%, red from 85%.
+- The menu shows both bars with reset times, how fresh the numbers are, and the chats on each account. Clicking a
+  chat copies `claude attach <ID>`.
+- It refreshes every 30 seconds and when you open it. Idle accounts are refreshed the same way as in the status line,
+  so the numbers stay current with no chat open.
+- Built on your Mac from `menubar/ClaudeAccounts.swift` (one file, about 200 lines) with `swiftc` from the Command
+  Line Tools, into `~/Applications/Clam.app`. It runs `clam status --json`; it has no network
+  access of its own and never reads a login. "Quit" in the menu keeps it closed until the next login.
+- **Log in / Log out** per account. Log in opens Terminal with `clam login <account>` (the browser sign-in needs
+  it). Log out asks first, then runs Claude Code's own logout for that account only. Same from a terminal:
+  `clam login work`, `clam logout work`. The app only checks that a login exists; it never reads one.
+- To move a chat, say "switch to work" in it.
+
 ## Chat memory
 
 Finds what happened in past chats, and can give new chats a short index of recent ones. Off until you turn it on.
 
 | Say | Or run |
 |---|---|
-| "what did we decide about the voucher rules?" | `claude-accounts memory search voucher rules`, then `memory show <ID>` |
-| "turn memory on" | `claude-accounts memory on`: new chats start with notes on the last 5 chats of the project |
-| "share this project between accounts" | `claude-accounts memory share` |
-| "forget that chat" | `claude-accounts memory forget <ID>` |
+| "what did we decide about the voucher rules?" | `clam memory search voucher rules`, then `memory show <ID>` |
+| "turn memory on" | `clam memory on`: new chats start with notes on the last 3 chats of the project |
+| "share this project between accounts" | `clam memory share` |
+| "forget that chat" | `clam memory forget <ID>` |
 
 - Uses the chats Claude Code already saves and its own compaction summaries, in a local search index. No second model,
-  no background service, no network, no login token. Notes add up to about 650 tokens to a new chat.
+  no background service, no network, no login token. Notes add up to about 330 tokens to a new chat;
+  `memory show` returns at most about 900 tokens.
 - **An account sees only chats it has run**, in the same project. A moved chat is seen by both. `share` opens one
   project to both accounts. A chat whose login is unknown is seen by neither.
 - Indexed: your prompts, Claude's replies, names of edited files. Never: tool output, commands, file contents, thinking.
@@ -187,7 +213,7 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 
 ## Limits
 
-- `CLAUDE_SECURESTORAGE_CONFIG_DIR` is undocumented. After a Claude Code update, run `claude-accounts doctor`:
+- `CLAUDE_SECURESTORAGE_CONFIG_DIR` is undocumented. After a Claude Code update, run `clam doctor`:
   it fails if both commands use the same login.
 - Works for chats in a terminal and in the session list. A new chat started from the session list is on personal
   until you switch it. The Claude desktop app uses its own login.
@@ -204,6 +230,9 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 python3 -I test_claude_accounts.py -v
 python3 -I test_claude_memory.py -v
 ```
+
+Menu bar picture with made-up data: `CLAUDE_ACCOUNTS_COMMAND="cat data.json" CLAUDE_ACCOUNTS_PREVIEW=out.png`, then run
+the app's program in `~/Applications/Clam.app/Contents/MacOS/`.
 
 The animations are drawn by `python3 docs/demo.py` (no other tools needed). They stay still if your system asks for
 reduced motion.

@@ -1,11 +1,12 @@
 #!/bin/sh
-# Install or update claude-accounts on this device. Safe to run again.
-#   git clone https://github.com/alfandysurya/claude-accounts.git ~/.local/share/claude-accounts
-#   sh ~/.local/share/claude-accounts/install.sh
+# Install or update clam on this device. Safe to run again.
+#   git clone https://github.com/alfandysurya/clam.git ~/.local/share/clam
+#   sh ~/.local/share/clam/install.sh
 # Extra arguments go to `claude_accounts.py install` (for example --force).
 set -eu
-URL="${CLAUDE_ACCOUNTS_URL:-https://github.com/alfandysurya/claude-accounts.git}"
-DIR="${CLAUDE_ACCOUNTS_DIR:-$HOME/.local/share/claude-accounts}"
+URL="${CLAUDE_ACCOUNTS_URL:-https://github.com/alfandysurya/clam.git}"
+DIR="${CLAUDE_ACCOUNTS_DIR:-$HOME/.local/share/clam}"
+[ -d "$DIR" ] || [ ! -d "$HOME/.local/share/claude-accounts/.git" ] || DIR=$HOME/.local/share/claude-accounts   # earlier name
 
 PY=$(command -v python3 || true)
 if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
@@ -24,4 +25,4 @@ else
 fi
 
 "$PY" -I "$DIR/claude_accounts.py" install "$@"
-command -v claude >/dev/null || echo "Claude Code is not on PATH yet: install it first, then run claude-accounts doctor."
+command -v claude >/dev/null || echo "Claude Code is not on PATH yet: install it first, then run clam doctor."
