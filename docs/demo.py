@@ -243,6 +243,104 @@ def doctor():
     s.write()
 
 
+def flow():
+    """Auto-routing as an animated sequence diagram: lanes, messages that appear one by one, a dot along each arrow."""
+    lanes = [("You", "", "#e6edf3"), ("Chat", "personal · Opus", COLORS["34"]), ("clam", "this computer", "#d97757"),
+             ("Haiku", "work", COLORS["35"]), ("Jira", "work connector", COLORS["35"])]
+    X = [78, 235, 392, 549, 705]   # 5 lanes, boxes 124 wide, 16 px from each edge
+    top, row = 128, 24
+    steps = []   # (at, kind, data)
+    t = [0.6]
+
+    def msg(a, b, label, back=False, gap=1.25, color=None):
+        steps.append((t[0], "msg", (a, b, label, back, color)))
+        t[0] += gap
+
+    def note(text, gap=1.0, color="#8b949e"):
+        steps.append((t[0], "note", (text, color)))
+        t[0] += gap
+    note("1  clam start: personal 23% weekly, work 75%  ->  new chat on personal, with Opus", 1.8, COLORS["32"])
+    msg(0, 1, "comments on PROJ-123?")
+    msg(1, 2, "clam route atlassian mcp")
+    msg(2, 1, "on work, 28 tools · 0 tokens", True)
+    msg(1, 2, "clam ask, 2 tools, plan")
+    msg(2, 3, "plan + only 2 tools")
+    msg(3, 4, "get cloudId", gap=.9)
+    msg(3, 4, "listJiraIssueComments", gap=.9)
+    msg(4, 2, "raw comments -> saved file", True, color=COLORS["208"])
+    msg(3, 2, "SAVED: 2-line summary", True)
+    msg(2, 1, "summary + path · ~80 tokens", True, color=COLORS["32"])
+    msg(1, 2, "grep the file", gap=.9)
+    msg(2, 1, "1 line", True, gap=.9)
+    msg(1, 0, "the answer", True, gap=1.4)
+    note("2  same request within 30 minutes", 1.0)
+    msg(1, 2, "clam ask (same)", gap=.9)
+    msg(2, 1, "from the saved file · 0 tokens", True, color=COLORS["32"], gap=1.6)
+    total = t[0] + 5.0
+    pct = lambda v: "%.2f%%" % (100.0 * v / total)
+    width = 783
+    ys, y = [], top
+    for at, kind, data in steps:   # a note gets extra room above and below
+        y += 12 if kind == "note" and ys else 0
+        ys.append(y)
+        y += row + (8 if kind == "note" else 0)
+    height = y + 52
+    css, body = [], []
+
+    def show(i, at):   # appear at `at`, stay to the end of the loop
+        css.append("@keyframes f%d{0%%,%s{opacity:0}%s,%s{opacity:1}100%%{opacity:0}}#f%d{opacity:0;animation:f%d %.2fs linear infinite}"
+                   % (i, pct(at), pct(at + .25), pct(total - .5), i, i, total))
+    for i, (name, sub, color) in enumerate(lanes):
+        x = X[i]
+        body.append('<rect x="%d" y="50" width="124" height="42" rx="8" fill="#161b22" stroke="%s"/>' % (x - 62, color))
+        body.append('<text x="%d" y="68" text-anchor="middle" fill="%s" font-weight="700">%s</text>' % (x, color, name))
+        if sub:
+            body.append('<text x="%d" y="84" text-anchor="middle" fill="#8b949e" class="u">%s</text>' % (x, html.escape(sub)))
+        body.append('<path d="M%d 92V%d" stroke="#30363d" stroke-dasharray="3 4"/>' % (x, height - 44))
+    for i, (at, kind, data) in enumerate(steps):
+        y = ys[i]
+        if kind == "note":
+            text, color = data
+            body.append('<g id="f%d"><text x="18" y="%d" fill="%s" class="s">%s</text></g>' % (i, y + 4, color, html.escape(text)))
+            show(i, at)
+            continue
+        a, b, label, back, color = data
+        x1, x2 = X[a] + (6 if b > a else -6), X[b] + (-6 if b > a else 6)
+        color = color or ("#8b949e" if back else "#e6edf3")
+        head = "M%d %dl%d -4v8z" % (x2, y, -7 if b > a else 7)
+        body.append('<g id="f%d"><text x="%d" y="%d" text-anchor="middle" fill="%s" class="s">%s</text>'
+                    '<path d="M%d %dH%d" stroke="%s" stroke-width="1.5"%s/><path d="%s" fill="%s"/></g>'
+                    % (i, (x1 + x2) / 2, y - 5, color, html.escape(label), x1, y, x2, color,
+                       ' stroke-dasharray="5 4"' if back else "", head, color))
+        show(i, at)
+        # a dot runs along the arrow once, when it appears
+        css.append("@keyframes d%d{0%%,%s{transform:translateX(0);opacity:0}%s{opacity:1}%s{transform:translateX(%dpx);opacity:1}"
+                   "%s,100%%{transform:translateX(%dpx);opacity:0}}#d%d{animation:d%d %.2fs linear infinite;opacity:0}"
+                   % (i, pct(at), pct(at + .02), pct(at + .55), x2 - x1, pct(at + .6), x2 - x1, i, i, total))
+        body.append('<circle id="d%d" cx="%d" cy="%d" r="4" fill="%s"/>' % (i, x1, y, color))
+    end = t[0] - .2
+    body.append('<g id="fe"><text x="18" y="%d" class="s" fill="#e6edf3">This chat read about 80 tokens. Work used 22k, '
+                'mostly cached, in 14 s. The repeat: 0.</text></g>' % (height - 18))
+    css.append("@keyframes fe{0%%,%s{opacity:0}%s,%s{opacity:1}100%%{opacity:0}}#fe{opacity:0;animation:fe %.2fs linear infinite}"
+               % (pct(end), pct(end + .3), pct(total - .5), total))
+    title = "auto-route: a connector on the other account"
+    alt = ("Animated sequence: clam start puts a new chat on personal, the account with more usage left. The chat asks for "
+           "the comments of a Jira issue. clam route finds Jira on work at no token cost; clam ask runs a short plan with "
+           "Haiku on work, with only two tools. The raw comments go to a saved file; the chat gets a two-line summary and "
+           "the path, greps one line, and answers. The same request again comes from the file with no tokens.")
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">'
+           "<title>%s</title><style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}"
+           ".s{font-size:12px}.u{font-size:11px}%s@media(prefers-reduced-motion:reduce){*{animation:none!important;opacity:1!important}}</style>"
+           '<rect x=".5" y=".5" width="%d" height="%d" rx="10" fill="%s" stroke="#30363d"/><path d="M1 36h%d" stroke="#30363d"/>'
+           '<circle cx="20" cy="18" r="5.5" fill="#ff5f57"/><circle cx="38" cy="18" r="5.5" fill="#febc2e"/>'
+           '<circle cx="56" cy="18" r="5.5" fill="#28c840"/>'
+           '<text x="%d" y="23" text-anchor="middle" fill="#8b949e">%s</text>%s</svg>\n') % (
+        width, height, width, height, html.escape(alt), html.escape(alt), "".join(css), width - 1, height - 1, BG,
+        width - 2, width // 2, html.escape(title), "".join(body))
+    with open(os.path.join(HERE, "flow.svg"), "w") as f:
+        f.write(svg)
+
+
 if __name__ == "__main__":
-    for scene in (move, bars, connector, chats, memory, notes, doctor):
+    for scene in (move, bars, connector, chats, memory, notes, doctor, flow):
         scene()

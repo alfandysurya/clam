@@ -92,6 +92,13 @@ Windows (Git Bash, launchers instead of links) are written for but not tested; t
 
 ## How it works
 
+Auto-route, step by step: a new chat goes to the account with more usage left, and a connector on the other account is
+read there by Haiku, with only the answer coming back.
+
+![Animated sequence: clam start puts the chat on personal; clam route finds Jira on work for no tokens; clam ask runs a short plan with Haiku on work; the raw comments go to a saved file; the chat gets a two-line summary, greps one line and answers; the same request again comes from the file for no tokens](docs/flow.svg)
+
+The whole flow:
+
 ```mermaid
 flowchart TD
     you([You]) -->|claude, claude2, or clam start| chat[A chat on one login]
@@ -109,7 +116,7 @@ flowchart TD
     chat -->|switch to work| move
 ```
 
-A connector request from a personal chat, step by step:
+The same connector request as a diagram:
 
 ```mermaid
 sequenceDiagram
