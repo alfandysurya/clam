@@ -47,6 +47,8 @@ Remove: `clam menubar off`.
 | Bottom row | Menu bar pickers | What the icon shows, and which limit (see Icon). Remembered. |
 | | Quit (power icon) | Closes the app until your next login. |
 
+Hover over any button, bar, dot or picker for a tooltip saying what it does (bars: percent used and the full reset date).
+
 ### Notifications
 
 | When | Says |

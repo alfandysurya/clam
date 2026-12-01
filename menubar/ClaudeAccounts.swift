@@ -217,6 +217,10 @@ struct UsageBar: View {
                 .foregroundStyle(w == nil ? Color.secondary : color(p)).frame(width: 34, alignment: .trailing)
             Text(w.map { clock($0.resets_at) } ?? "new").font(.system(size: 10)).foregroundStyle(.tertiary).frame(width: 40, alignment: .trailing)
         }
+        .contentShape(Rectangle())
+        .help(w.map { "\(label == "5h" ? "5-hour" : "Weekly") limit: \(Int(p))% used, resets " +
+                      Date(timeIntervalSince1970: $0.resets_at).formatted(date: .abbreviated, time: .shortened) }
+              ?? "No number since the limit reset")
     }
 }
 
@@ -229,6 +233,7 @@ struct AccountCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Circle().fill(a.logged_in == false ? Color.gray : color(a.highest)).frame(width: 7, height: 7)
+                    .help(a.logged_in == false ? "Not logged in" : "Highest use: \(Int(a.highest))%")
                 if model.editing == a.name {
                     TextField("name", text: $model.draft).textFieldStyle(.roundedBorder).font(.system(size: 12)).frame(width: 120)
                         .onSubmit { model.rename(a) }.onExitCommand { withAnimation { model.editing = nil } }
@@ -237,6 +242,7 @@ struct AccountCard: View {
                         .onTapGesture(count: 2) { model.startRename(a) }.help("Double-click to rename")
                 }
                 Text(a.logged_in == false ? "not logged in" : ago(a.updated_at)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .help(a.logged_in == false ? "Log in with the person icon" : "How old these numbers are")
                 Spacer()
                 Button { model.newChat(a) } label: { Image(systemName: "plus.bubble").font(.system(size: 12)) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("New chat on \(a.title)")
@@ -259,6 +265,7 @@ struct AccountCard: View {
                     Spacer()
                 }.contentShape(Rectangle()).foregroundStyle(.secondary)
             }.buttonStyle(.plain).disabled(chats.isEmpty)
+                .help(chats.isEmpty ? "No background chats on \(a.title)" : (open ? "Hide" : "Show") + " background chats on \(a.title)")
             if open {
                 let list = VStack(alignment: .leading, spacing: 2) {
                         ForEach(chats.sorted { $0.name.lowercased() < $1.name.lowercased() }) { c in
@@ -296,7 +303,7 @@ struct Panel: View {
             HStack {
                 Text("clam").font(.system(size: 13, weight: .bold, design: .rounded))
                 Spacer()
-                if model.failed { Text("refresh failed").font(.system(size: 10)).foregroundStyle(.red) }
+                if model.failed { Text("refresh failed").font(.system(size: 10)).foregroundStyle(.red).help("clam status --json failed; retrying every 30 seconds") }
                 if let h = model.health {
                     Image(systemName: h.ok && h.problems.isEmpty ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 12)).foregroundStyle(h.ok ? (h.problems.isEmpty ? Color.green : Color.yellow) : Color.red)
@@ -310,6 +317,7 @@ struct Panel: View {
                         Label(model.syncing ? "Syncing chats…" : "Sync chats", systemImage: "arrow.triangle.2.circlepath")
                             .symbolEffect(.rotate, isActive: model.syncing)
                     }.disabled(model.syncing || s.sync?.on != true).foregroundStyle(s.sync?.on == true ? Color.accentColor : Color.secondary)
+                    .help(s.sync?.on == true ? "Index this Mac's chats and send/get notes with your other devices (clam sync)" : "Sync is off. Set it up once: clam memory sync <private repo URL>")
                     Spacer()
                     Text(s.sync?.on == true ? "synced " + ago(s.sync?.at).replacingOccurrences(of: "live", with: "just now") : "off · clam memory sync <repo>").font(.system(size: 10)).foregroundStyle(.secondary)
                 }.font(.system(size: 12)).buttonStyle(.plain)
@@ -324,6 +332,7 @@ struct Panel: View {
                     ForEach(model.snap?.accounts ?? []) { a in Text(a.title + " only").tag(a.label) }
                     Text("Numbers").tag("numbers")
                 }.pickerStyle(.menu).labelsHidden().fixedSize().font(.system(size: 11))
+                    .help("What the menu bar shows: both accounts, one account, or numbers")
                 Picker("", selection: $model.limit) {
                     Text("Higher").tag("higher")
                     Text("5-hour").tag("5h")
@@ -368,6 +377,7 @@ final class App: NSObject, NSApplicationDelegate {
         model.checkHealth()
         popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
+        popover.contentViewController?.view.window?.makeKey()   // tooltips only show in the key window
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.model.shown = true }
     }
 
@@ -419,6 +429,7 @@ final class App: NSObject, NSApplicationDelegate {
     exit(0)
 }
 
+UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 300])   // tooltips after 0.3 s (macOS default: about 1 s)
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate
