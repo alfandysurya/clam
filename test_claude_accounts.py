@@ -656,7 +656,12 @@ class Route(Base):
                 s.returncode = code
 
             def communicate(s, timeout=None):
-                return json.dumps({"result": result, "usage": {"input_tokens": 3, "cache_read_input_tokens": 9000}}), ""
+                lines = [{"type": "assistant", "message": {"content": [
+                             {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Atlassian_MCP__getJiraIssue"}]}},
+                         {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": [
+                             {"type": "text", "text": json.dumps({"key": "PROJ-1", "body": "line one\nline two"})}]}]}},
+                         {"type": "result", "result": result, "usage": {"input_tokens": 3, "cache_read_input_tokens": 9000}}]
+                return "\n".join(json.dumps(x) for x in lines), ""
         old = self.r.subprocess.Popen
         self.r.subprocess.Popen = P
         self.addCleanup(setattr, self.r.subprocess, "Popen", old)
@@ -680,6 +685,25 @@ class Route(Base):
         self.assertIn("DONE", out)
         self.assertIn("9k tokens there", out)
 
+    def test_ask_saves_results_and_reuses_them(self):
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "get PROJ-1"], result="SAVED: 1 issue")
+        saved = re.search(r"\[saved: (\S+),", out).group(1)
+        self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), 0o600)
+        with open(saved) as f:
+            text = f.read()
+        self.assertIn("SAVED: 1 issue", text)
+        self.assertIn("### getJiraIssue", text)
+        self.assertIn("key: PROJ-1\nbody:\n  line one\n  line two", text)      # one fact per line, for grep
+        self.assertIn("stream-json", calls[0][0])
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "get PROJ-1"])
+        self.assertEqual(calls, [])                                              # same request: from the file
+        self.assertIn("0 tokens", out)
+        self.assertIn("SAVED: 1 issue", out)
+        rc, out, calls = self.run_ask(["atlassian mcp", "--tools", "getJiraIssue", "--fresh", "get PROJ-1"])
+        self.assertEqual(len(calls), 1)
+        rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="FAILED: no access")
+        self.assertNotIn("[saved:", out)                                         # a failure is never reused
+
     def test_ask_never_changes_data_without_write(self):
         with self.assertRaises(SystemExit):
             self.run_ask(["atlassian mcp", "--tools", "createJiraIssue", "make one"])
@@ -692,7 +716,7 @@ class Route(Base):
         rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="FAILED: no access")
         self.assertEqual(rc, 1)
         rc, out, calls = self.run_ask(["atlassian mcp", "x"], result="y" * 9000)
-        self.assertIn("[cut: 1000 more characters", out)                         # never floods the chat
+        self.assertIn("[cut: 7500 more characters", out)                         # never floods the chat
         with self.assertRaises(SystemExit):
             self.run_ask(["atlassian mcp", "--tools", "nope", "x"])
 

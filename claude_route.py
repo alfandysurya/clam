@@ -7,6 +7,7 @@ are loaded there, the calls in between stay there, and only the final result com
 
 Claude Code has no way to call a connector without a model, so the small model runs the plan in place of a sandbox.
 """
+import hashlib
 import json
 import os
 import re
@@ -20,13 +21,16 @@ import claude_accounts as ca
 CATALOG_TTL = 24 * 3600
 ASK_MODEL = "haiku"
 ASK_TIMEOUT = 90           # one run once hung with no output: never wait longer
-MAX_CHARS = 8000           # a result bigger than this is cut, so it cannot flood the chat
+SHOW = 1500                # answer characters printed into the chat; everything is in the saved file
+CACHE_FOR = 30 * 60        # the same request again within this time is answered from the saved file: no tokens
+KEEP_FOR = 7 * 86400       # saved files older than this are deleted
 NO_MODEL = "clam-catalog-only"   # an unknown model: Claude Code lists its tools, then stops before any model call
 QUIET = ["--tools", "", "--no-session-persistence", "--settings", '{"disableAllHooks":true}', "--disable-slash-commands"]
 SYSTEM = ("You run a tool plan for another agent. Follow the plan, chaining calls when one needs another's result. "
-          "Use only the tools you have. Reply with only the final result the plan asks for, as compact as possible: "
-          "no greeting, no explanation, no notes about tools, connections or deprecations. "
-          "If a needed call fails, reply FAILED: and the reason in one line.")
+          "Use only the tools you have. Every tool result is saved to a file the other agent can read, so never copy "
+          "long data: if the plan asks for full text, long lists or tables, reply SAVED: and a summary of at most two "
+          "lines. Otherwise reply with only what the plan asks for, as short as possible: no greeting, no explanation, "
+          "no notes about tools, connections or deprecations. If a needed call fails, reply FAILED: and the reason.")
 # Without --write only tools that look read-only are loaded. ponytail: name heuristic; an odd read tool needs --write.
 READ = re.compile(r"^(get|search|list|fetch|read|query|find|lookup|view|show|describe|discover|retrieve|download|count"
                   r"|check)|info$|^executeread$", re.I)
@@ -215,7 +219,7 @@ def command(k, tools, all_tools, cat, plan, model):
     others = sorted({"mcp__" + s for c in cat.values() for s in c.get("servers", {}) if s != k})
     unused = ["mcp__%s__%s" % (k, t) for t in all_tools if t not in tools]
     allowed = ["mcp__%s__%s" % (k, t) for t in tools]
-    args = ["-p", "--model", model, "--output-format", "json"] + QUIET + ["--system-prompt", SYSTEM,
+    args = ["-p", "--model", model, "--output-format", "stream-json", "--verbose"] + QUIET + ["--system-prompt", SYSTEM,
                                                                         "--allowedTools"] + allowed
     if others + unused:
         args += ["--disallowedTools"] + others + unused
@@ -233,10 +237,10 @@ def ask(args):
         return default
     tools_arg, model = opt("--tools"), opt("--model", ASK_MODEL)
     account, timeout = opt("--account"), float(opt("--timeout", ASK_TIMEOUT))
-    write = "--write" in args
-    words = [a for a in args if a != "--write"]
+    write, fresh = "--write" in args, "--fresh" in args
+    words = [a for a in args if a not in ("--write", "--fresh")]
     if len(words) != 2 or any(w.startswith("--") for w in words):
-        sys.exit('use: clam ask <connector> [--tools a,b] [--write] [--model haiku] [--account work] "<plan>"')
+        sys.exit('use: clam ask <connector> [--tools a,b] [--write] [--fresh] [--model haiku] [--account work] "<plan>"')
     query, plan = words
     cat = catalog()
     k, name, per = find(cat, query)
@@ -260,6 +264,14 @@ def ask(args):
         tools = [t for t in tools if READ.search(t)]
         if not tools:
             sys.exit("%s may change data: ask the user first, then add --write" % ", ".join(blocked))
+    saved = os.path.join(results_dir(), hashlib.sha256(json.dumps([to, k, sorted(tools), plan, model]).encode())
+                         .hexdigest()[:12] + ".md")
+    if not write and not fresh and os.path.exists(saved) and time.time() - os.path.getmtime(saved) < CACHE_FOR:
+        with open(saved) as f:
+            text = f.read()
+        show(text.split("## Answer\n\n", 1)[-1].split("\n\n## Tool results", 1)[0], saved, len(text))
+        print("[clam ask: same request %d min ago, from the saved file, 0 tokens]" % ((time.time() - os.path.getmtime(saved)) // 60))
+        return 0
     started = time.time()
     p = subprocess.Popen([exe()] + command(k, tools, all_tools, cat, plan, model), env=env_for(to), cwd=workdir(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -270,23 +282,97 @@ def ask(args):
         p.communicate()
         log(to, k, len(tools), model, time.time() - started, 0, False)
         sys.exit("clam ask: no answer from %s on %s after %d s. Try again, or ask for less." % (name, ca.label_of(to), timeout))
-    try:
-        d = json.loads(out)
-    except ValueError:
+    results, d = parse_stream(out)
+    if d is None:
         log(to, k, len(tools), model, time.time() - started, 0, False)
         sys.exit("clam ask failed: " + (err or out).strip()[-300:])
     u = d.get("usage") or {}
     tokens = sum(u.get(x) or 0 for x in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
                                          "output_tokens"))
-    result = (d.get("result") or "").strip()
-    good = not d.get("is_error") and not result.startswith("FAILED")
+    answer = (d.get("result") or "").strip()
+    good = not d.get("is_error") and not answer.startswith("FAILED")
     log(to, k, len(tools), model, time.time() - started, tokens, good)
-    if len(result) > MAX_CHARS:
-        result = result[:MAX_CHARS] + "\n[cut: %d more characters. Ask for less.]" % (len(result) - MAX_CHARS)
-    print(result)
+    text = "# clam ask: %s on %s, %s\n\nPlan: %s\n\n## Answer\n\n%s\n\n## Tool results\n" % (
+        name, ca.label_of(to), time.strftime("%Y-%m-%d %H:%M"), plan, answer)
+    for tool, body in results:
+        text += "\n### %s (%d characters)\n\n%s\n" % (tool, len(body), body)
+    if good:
+        fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+    show(answer, saved if good else None, len(text))
     print("[clam ask: %s on %s, %s, %d tool%s, %.1f s, %dk tokens there]" % (
         name, ca.label_of(to), model, len(tools), "" if len(tools) == 1 else "s", time.time() - started, tokens / 1000))
     return 0 if good else 1
+
+
+def parse_stream(out):
+    """Claude Code's step-by-step output: every tool result as it came from the connector, and the final event."""
+    names, results, final = {}, [], None
+    for line in out.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        content = (r.get("message") or {}).get("content")
+        if r.get("type") == "assistant" and isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "tool_use":
+                    names[c.get("id")] = (c.get("name") or "tool").split("__")[-1]
+        elif r.get("type") == "user" and isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "tool_result":
+                    body = c.get("content")
+                    if isinstance(body, list):
+                        body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+                    results.append((names.get(c.get("tool_use_id"), "tool"), readable(str(body or ""))))
+        elif r.get("type") == "result":
+            final = r
+    return results, final
+
+
+def readable(body):
+    """Connector JSON as `path: value` lines, long texts with their own line breaks: grep then finds one fact,
+    not one huge line."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body
+    out = []
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, path + [str(k)])
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(x, path + [str(i)])
+        elif isinstance(v, str) and "\n" in v:
+            out.append(".".join(path) + ":")
+            out.extend("  " + line for line in v.splitlines())
+        else:
+            out.append("%s: %s" % (".".join(path), json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v))
+    walk(data, [])
+    return "\n".join(out)
+
+
+def results_dir():
+    d = os.path.join(ca.STATE, "ask", "results")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    for f in os.listdir(d):
+        p = os.path.join(d, f)
+        if time.time() - os.path.getmtime(p) > KEEP_FOR:
+            os.unlink(p)
+    return d
+
+
+def show(answer, saved, size):
+    if len(answer) > SHOW:
+        answer = answer[:SHOW] + "\n[cut: %d more characters, all in the file below]" % (len(answer) - SHOW)
+    print(answer)
+    if saved:
+        print("[saved: %s, %d characters (about %dk tokens). Read only the part you need: grep it, or Read with "
+              "offset and limit.]" % (saved, size, max(1, size // 4000)))
 
 
 def log(account, k, n, model, seconds, tokens, ok):

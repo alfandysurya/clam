@@ -90,6 +90,48 @@ Linux `~/.claude-account2/.credentials.json`). It builds on the undocumented `CL
 ([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)). Used on macOS with Claude Code 2.1.333. Linux and
 Windows (Git Bash, launchers instead of links) are written for but not tested; the menu bar app is macOS only.
 
+## How it works
+
+```mermaid
+flowchart TD
+    you([You]) -->|claude, claude2, or clam start| chat[A chat on one login]
+    usage[(Usage of both logins:<br/>every reply + background check)] --> start{clam start:<br/>login with most usage left, Opus}
+    start --> chat
+    chat -->|every reply| usage
+    chat -->|needs a connector this login lacks,<br/>or a big read| route[clam route:<br/>which login has it, tool names<br/>no tokens]
+    route --> ask[clam ask: Haiku on that login,<br/>only the named tools]
+    ask --> file[(Saved file:<br/>answer + raw data)]
+    file -->|2-line summary + path| chat
+    chat -->|grep / read one part| file
+    chat -->|reply ends| auto{clam auto:<br/>this login at 70% weekly,<br/>other under 60%?}
+    auto -->|yes, background chat| move[Move the chat to the other login:<br/>same chat, same ID]
+    move --> chat
+    chat -->|switch to work| move
+```
+
+A connector request from a personal chat, step by step:
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Chat as Chat on personal (Opus)
+    participant clam
+    participant Haiku as Haiku on work
+    participant Jira as Jira connector (work)
+    You->>Chat: show the comments on PROJ-123
+    Chat->>clam: clam route atlassian mcp
+    clam-->>Chat: work, tool names (no tokens)
+    Chat->>clam: clam ask atlassian mcp, 2 tools, a short plan
+    clam->>Haiku: the plan, only 2 tools, no chat history
+    Haiku->>Jira: getAccessibleAtlassianResources
+    Haiku->>Jira: listJiraIssueComments
+    Jira-->>clam: raw comments, saved to a file on this Mac
+    Haiku-->>clam: SAVED: two-line summary
+    clam-->>Chat: summary + file path
+    Chat->>clam: grep the file for what you asked
+    Chat-->>You: that part
+```
+
 ## Install on a device
 
 Tell Claude Code: **"install https://github.com/alfandysurya/clam"**. Or paste one line
@@ -145,7 +187,7 @@ for connector calls.
 
 | Say in a chat | Or run | Does |
 |---|---|---|
-| "what's in PROJ-1234?" (no Atlassian here) | `clam ask "atlassian mcp" --tools getJiraIssue "<plan>"` | Haiku runs it on the account that has Atlassian; only the answer comes back |
+| "what's in PROJ-1234?" (no Atlassian here), or a big read | `clam ask "atlassian mcp" --tools getJiraIssue "<plan>"` | Haiku runs it on the account that has Atlassian; only the answer comes back |
 | "which account has the calendar?" | `clam route` / `clam route google calendar` | every connector per account, and one connector's tools (read / change). No tokens |
 | | `clam start` | new chat with Opus on the account with the most usage left (`clam start -c`, `--model sonnet` pass through) |
 | | `clam auto on [--at 90] [--limit 7d]` / `clam auto off` | a background chat moves to the other account when its own reaches 90% (`--limit`: `higher` by default, or only `5h` or `7d`) |
@@ -162,6 +204,12 @@ for connector calls.
   [clam ask: Atlassian MCP on work, haiku, 2 tools, 13.7 s, 21k tokens there]
 ```
 
+**Saved files:** every answer and the raw connector data are saved to `~/.claude/account-usage/ask/results/` (files
+`600`, deleted after 7 days). Haiku never copies long data: for full text or lists it replies `SAVED:` with a two-line
+summary, and Claude reads only the part it needs from the file (grep, or a few lines). The file has one fact per line,
+so a search returns one line, not a whole page. The same request within 30 minutes comes from the file, with no tokens
+anywhere (`--fresh` for new data).
+
 **How tokens stay low** (the idea of Cloudflare's [Code Mode](https://developers.cloudflare.com/agents/tools/codemode/)):
 the model in your chat never loads the connector's tools. It looks up their names (`clam route`, which Claude Code
 lists without any model call), writes a short plan, and `clam ask` runs it on the other account with Haiku. There, only
@@ -173,10 +221,14 @@ left out. The calls in between and their raw data stay there; only the answer co
 | All connectors loaded (plain `claude2 -p`) | 153k | 15 s |
 | `clam ask`, 2 tools, 2 chained calls | 21k, mostly cached | 14 s |
 | `clam ask`, 1 tool, 1 call | 10k | 9 s |
+| All comments of one issue, copied into the chat (before saved files) | 25k there + about 1,500 in the chat | 22 s |
+| The same with saved files | 22k there + about 80 in the chat | 14 s |
+| The same request again within 30 minutes | 0 | instant |
 
 - **Changing data** (create, edit, comment, transition, send): those tools load only with `--write`, and Claude asks
   you first. Without `--tools`, only the connector's read tools load.
-- **Limits per call:** 90 seconds, 8,000 characters of answer (`--timeout`, `--model`, `--account` to override).
+- **Limits per call:** 90 seconds, 1,500 characters of answer in the chat, the rest in the saved file (`--timeout`,
+  `--model`, `--account` to override).
 - **Which account:** the one that has the connector connected; if both, the one with the most usage left.
 - **Catalog:** `~/.claude/account-usage/route.json`, renewed in the background once a day (`clam route --refresh`).
 - **Log:** `~/.claude/account-usage/ask.log` keeps account, connector, tool count, time and tokens, never the content.
@@ -193,6 +245,21 @@ A connector on one account only fails when that account is at its limit. Reset t
 **Automatic move** (`clam auto on`; `clam auto on --at 70 --limit 7d` = at 70% of the weekly limit) is a Stop hook: when a reply ends, it reads the saved usage numbers (no tokens).
 It moves only background chats, at most once per chat per 30 minutes, and shows "clam: personal is at 92%. Moving this
 chat to work (35%)". Moving sends the whole chat to the other account once. Off by default.
+
+## Using only one account
+
+clam works with one login too. You don't need `claude2`; skip `claude2 auth login`.
+
+| Works with one account | Not useful with one account |
+|---|---|
+| status line with your usage (the second row shows `--`) | `clam switch`, moving chats |
+| chat memory and sync between devices | `clam start` (always that one login) |
+| menu bar app (one card shows "not logged in") | `clam auto` (no other login to move to) |
+| `clam route` and `clam ask`: big connector reads run with Haiku and only the named tools, saved to a file, so your Opus chat reads only a few lines | |
+| `clam rename`, `clam command`, usage alerts | |
+
+`clam doctor` reports the second login as FAIL, and the menu bar health seal turns red: expected with one account.
+To add the second account later, run `claude2 auth login`.
 
 ## Menu bar app (macOS)
 

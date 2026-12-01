@@ -155,7 +155,7 @@ Use each account for what it has, with as few tokens as possible.
 | `clam start` | New chat on the account with the most usage left, with Opus. Other `claude` options pass through (`clam start -c`, `clam start --model sonnet`). |
 | `clam route` | Which account has which connector, and how many tools. No tokens: Claude Code lists them and stops before any model call. Renewed in the background once a day; `--refresh` now. |
 | `clam route <connector>` | The login that has it (the one with more usage left first) and its tool names, split into read and change. |
-| `clam ask <connector> [--tools a,b] [--write] "<plan>"` | Runs the plan on the account that has the connector, with Haiku, and prints only the result plus one cost line. |
+| `clam ask <connector> [--tools a,b] [--write] [--fresh] "<plan>"` | Runs the plan on the account that has the connector, with Haiku, and prints a short answer, the saved file and one cost line. Also for big reads on a connector the chat has. |
 | `clam auto on [--at 90] [--limit higher\|5h\|7d]` / `off` | When a reply ends and this background chat's account is at 90% or more, and the other is under 80%, the chat moves there. `--limit`: the higher of 5-hour and weekly (default), or only one of them; `--at` from 50 to 99. Off by default. |
 
 ### How `clam ask` keeps tokens low
@@ -168,7 +168,11 @@ small model runs it elsewhere. The calls in between and their raw data stay ther
   read tools of that connector.
 - Claude Code's own instructions, hooks and skills are left out; the small model gets a short instruction instead.
 - Tools that change data (create, edit, comment, send) are loaded only with `--write`. Claude asks you first.
-- At most 90 seconds and 8,000 characters of result.
+- At most 90 seconds. Answers longer than 1,500 characters are cut in the chat; everything is in the saved file.
+- Every answer and the raw connector data are saved to `~/.claude/account-usage/ask/results/` (`600`, deleted after
+  7 days), one fact per line so a search returns one line. For full text or lists Haiku replies `SAVED:` with a
+  two-line summary instead of copying them; Claude reads only the part it needs.
+- The same request within 30 minutes comes from the saved file: no tokens. `--fresh` asks again.
 - `~/.claude/account-usage/ask.log` keeps what ran (account, connector, tools, time, tokens), never what it said.
 
 Measured on Atlassian with two chained calls: about 21k tokens on the other account (mostly cached) and 14 s; the

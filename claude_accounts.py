@@ -14,7 +14,7 @@
                               move this chat (or another) to the other login: same chat, same ID, no copy
   clam start                  new chat on the account with the most usage left, with Opus (claude options pass through)
   clam route [connector]      which account has which connector, and its tools (no tokens used)
-  clam ask <connector> [--tools a,b] [--write] "<plan>"
+  clam ask <connector> [--tools a,b] [--write] [--fresh] "<plan>"
                               run a plan with that connector on the account that has it, with a small model;
                               only the result comes back
   clam auto on|off [--at 90] [--limit higher|5h|7d]
