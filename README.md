@@ -13,7 +13,7 @@
 | 3 | **See usage of both accounts** | bars for the 5-hour and weekly limits at the bottom of every chat | always on; "which account am I on?" |
 | 4 | **Pick the account with more room** | moves the chat to the login with the most usage left | "switch to the account with more usage" |
 | 5 | **Know which chat uses which account** | one list of every background chat | "which chats are on work?" |
-| 6 | **Find past chats** | local search, separated by account | "what did we decide about X?" |
+| 6 | **Find past chats** | local search, separated by account; your other devices too, with sync | "what did we decide about X?" |
 | 7 | **Start new chats with notes** | short notes on the last 3 chats of the project; off until you turn it on | "turn memory on" |
 | 8 | **Check that it still works** | tests that the two logins are separate | `clam doctor` |
 | 9 | **Usage in the Mac menu bar** | both accounts' bars and chats, log in and out, without a chat open | `clam menubar` |
@@ -163,9 +163,10 @@ Finds what happened in past chats, and can give new chats a short index of recen
 | "turn memory on" | `clam memory on`: new chats start with notes on the last 3 chats of the project |
 | "share this project between accounts" | `clam memory share` |
 | "forget that chat" | `clam memory forget <ID>` |
+| "sync my chats with my other devices" | `clam memory sync <private repo URL>` once per device, then automatic |
 
 - Uses the chats Claude Code already saves and its own compaction summaries, in a local search index. No second model,
-  no background service, no network, no login token. Notes add up to about 330 tokens to a new chat;
+  no background service, no login token, and no network unless you turn on sync. Notes add up to about 330 tokens to a new chat;
   `memory show` returns at most about 900 tokens.
 - **An account sees only chats it has run**, in the same project. A moved chat is seen by both. `share` opens one
   project to both accounts. A chat whose login is unknown is seen by neither.
@@ -173,6 +174,23 @@ Finds what happened in past chats, and can give new chats a short index of recen
   `<private>...</private>` is left out and secret-looking text is masked (best effort, not a guarantee).
 - Deleting a saved chat removes it from memory. The index is one `600` file, unencrypted like the chats themselves.
 - The account rule is a filter in this tool, not a lock: any program run by you can read the saved chats.
+
+### Sync between devices
+
+1. Make an **empty private** repo on GitHub (for example `clam-memory`).
+2. On each device: `clam memory sync https://github.com/<you>/clam-memory.git`.
+
+Each device then sends short notes on its own chats (name, last request, how it ended, Claude Code's summary, which
+account ran it) and gets the other devices' notes. That happens every 30 minutes, when a chat starts, or now with
+`clam memory sync`. Search and new-chat notes then include chats from your other devices, with the same account
+rule. Full chats, files and tool output never leave the device.
+
+- Refuses a public repo, and checks again on every sync: notes can hold work content.
+- Uses your normal git login for GitHub. Commits are signed `clam`, and devices are named by a random ID, not by
+  you or your computer.
+- `clam memory forget <ID>` on the device that ran the chat removes it everywhere at the next sync; on another device
+  it hides it there only.
+- `clam memory sync off` stops it on one device. The repo stays until you delete it.
 
 Idea from [claude-mem](https://github.com/thedotmack/claude-mem) (Apache-2.0); written from scratch, no code copied.
 claude-mem has more: AI-written notes, meaning-based search, a viewer, other agents, cloud sync.

@@ -47,6 +47,7 @@ def connect():
         create table if not exists seen(session text, account text, primary key(session, account));
         create table if not exists shared(project text primary key);
         create table if not exists forgotten(session text primary key);
+        create table if not exists remote(session text primary key, device text);
         create virtual table if not exists said using fts5(text, session unindexed, role unindexed, at unindexed);""")
     return c
 
@@ -344,12 +345,151 @@ def hook_is_on():
         return False
 
 
+# ---------- sync between devices (a private git repo) ----------
+
+SYNC_EVERY = 30 * 60
+GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+
+
+class SyncError(Exception):
+    pass
+
+
+def sync_dir():
+    return os.path.join(ca.STATE, "sync")
+
+
+def device():
+    """Random ID of this device: names its file in the repo without saying whose computer it is."""
+    p = os.path.join(ca.STATE, "device")
+    try:
+        with open(p) as f:
+            return f.read().strip()
+    except OSError:
+        d = os.urandom(4).hex()
+        with open(p, "w") as f:
+            f.write(d)
+        return d
+
+
+def git(*args, cwd=None):
+    r = subprocess.run(["git"] + list(args), cwd=cwd or sync_dir(), capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS=""))
+    if r.returncode:
+        raise SyncError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "git failed")
+    return r.stdout
+
+
+def is_public(url):
+    """A GitHub repo that answers without a login is public: chat notes must never go there."""
+    m = GITHUB.match(url.strip())
+    if not m:
+        return False
+    r = subprocess.run(["git", "-c", "credential.helper=", "ls-remote", "https://github.com/%s.git" % m.group(1)],
+                       capture_output=True, timeout=60, cwd=ca.HOME,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="", GCM_INTERACTIVE="never"))
+    return r.returncode == 0
+
+
+def portable(project, to_repo):
+    """Project folder names start with this device's home folder: store them from "~" so other devices match."""
+    home = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(ca.HOME))
+    if to_repo:
+        return "~" + project[len(home):] if project.startswith(home) else project
+    return home + project[1:] if project.startswith("~") else project
+
+
+def export(c):
+    rows = c.execute("select session, project, name, first, last, ask, outcome, summary from chats where session in"
+                     " (select session from files) and session not in (select session from forgotten) order by session").fetchall()
+    with open(os.path.join(sync_dir(), "devices", device() + ".jsonl"), "w") as f:
+        for session, project, name, first, last, ask, outcome, summary in rows:
+            seen = [a for (a,) in c.execute("select account from seen where session=? order by account", (session,))]
+            f.write(json.dumps({"session": session, "project": portable(project, True), "name": name, "first": first,
+                                "last": last, "ask": ask, "outcome": outcome, "summary": summary, "seen": seen},
+                               sort_keys=True) + "\n")
+    return len(rows)
+
+
+def import_all(c):
+    """Replace the chats taken from other devices with what their files say now."""
+    mine, n, devices = device() + ".jsonl", 0, set()
+    with c:
+        for (session,) in c.execute("select session from remote").fetchall():
+            drop(c, session)
+            c.execute("delete from seen where session=?", (session,))
+        c.execute("delete from remote")
+        local = {s for (s,) in c.execute("select session from files union select session from forgotten")}
+        for path in sorted(glob.glob(os.path.join(sync_dir(), "devices", "*.jsonl"))):
+            if os.path.basename(path) == mine:
+                continue
+            with open(path) as f:
+                for line in f:
+                    try:
+                        d = json.loads(line)
+                        session = str(d["session"])
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                    if session in local or c.execute("select 1 from remote where session=?", (session,)).fetchone():
+                        continue
+                    devices.add(path)
+                    n += 1
+                    c.execute("insert into remote values(?,?)", (session, os.path.basename(path)[:-6]))
+                    c.execute("insert or replace into chats values(?,?,?,?,?,?,?,?,?)", (
+                        session, portable(str(d.get("project") or ""), False), d.get("name"), None, d.get("first"),
+                        d.get("last"), d.get("ask"), d.get("outcome"), d.get("summary")))
+                    for role, key in (("you", "ask"), ("claude", "outcome"), ("summary", "summary"), ("claude", "name")):
+                        if d.get(key):
+                            c.execute("insert into said values(?,?,?,?)", (str(d[key])[:20000], session, role, d.get("last")))
+                    for a in d.get("seen") or []:
+                        if a in [x[0] for x in ca.ACCOUNTS]:
+                            note_seen(c, session, a)
+    return n, len(devices)
+
+
+def sync(c, url=None):
+    d = sync_dir()
+    if url:
+        if os.path.isdir(d):
+            raise SyncError("sync is already set up with %s (clam memory sync off, to change)" % git("remote", "get-url", "origin").strip())
+        if is_public(url):
+            raise SyncError("that repo is public: use a private one, chat notes must not be public")
+        git("clone", "-q", url, d, cwd=ca.HOME)
+        os.chmod(d, 0o700)
+    elif not os.path.isdir(d):
+        raise SyncError("not set up. Make an empty private repo, then: clam memory sync <its URL>")
+    if is_public(git("remote", "get-url", "origin").strip()):
+        raise SyncError("the sync repo is public now: nothing was sent. Make it private again")
+    if git("ls-remote", "--heads", "origin").strip():
+        git("pull", "-q", "--rebase")
+    os.makedirs(os.path.join(d, "devices"), exist_ok=True)
+    index(c)
+    sent = export(c)
+    git("add", "-A")
+    if git("status", "--porcelain").strip():
+        git("-c", "user.name=clam", "-c", "user.email=clam@localhost", "commit", "-q", "-m", "Chats of device " + device())
+        git("push", "-q", "origin", "HEAD")
+    got = import_all(c)
+    with open(os.path.join(ca.STATE, "synced"), "w"):
+        pass
+    return sent, got
+
+
+def sync_due():
+    try:
+        return os.path.isdir(sync_dir()) and time.time() - os.path.getmtime(os.path.join(ca.STATE, "synced")) > SYNC_EVERY
+    except OSError:
+        return True
+
+
 USAGE = """clam memory search <words> [--all-projects]   find past chats
 clam memory show <ID or name>                 what happened in one chat
 clam memory recent                            the notes a new chat here would get
 clam memory on | off                          give new chats those notes automatically
 clam memory share | unshare                   let both accounts see this project's chats
 clam memory forget <ID>                       remove one chat from memory, for good
+clam memory sync <private repo URL>           share chat notes with your other devices (then: memory sync)
+clam memory sync off                          stop syncing on this device
 clam memory status"""
 
 
@@ -365,6 +505,21 @@ def main(argv):
     if cmd == "on" or cmd == "off":
         set_hook(cmd == "on")
         return print("Memory is %s for new chats." % cmd)
+    if cmd == "sync":
+        c = connect()
+        if words == "off":
+            with c:
+                for (session,) in c.execute("select session from remote").fetchall():
+                    drop(c, session)
+                c.execute("delete from remote")
+            ca.shutil.rmtree(sync_dir(), ignore_errors=True)
+            return print("Sync is off on this device; chats from other devices were removed from memory here.")
+        try:
+            (sent, (got, devices)) = sync(c, words or None)
+        except (SyncError, OSError, subprocess.SubprocessError) as e:
+            sys.exit("Sync failed: %s" % e)
+        return print("Synced: sent notes on %d chats of this device; %d chats from %d other device%s." % (
+            sent, got, devices, "" if devices == 1 else "s"))
     if cmd not in ("index", "search", "show", "recent", "share", "unshare", "forget", "status") or set(flags) - {"--all-projects"}:
         print(USAGE)
         return 0 if cmd in ("help", "-h", "--help") else 1
@@ -376,6 +531,11 @@ def main(argv):
                      "Each account now sees only the chats it ran in this project.")
     index(c)
     if cmd == "index":
+        if sync_due():   # started in the background when a chat starts
+            try:
+                sync(c)
+            except Exception:
+                pass
         return 0
     if not account:
         sys.exit("unknown login: memory stays closed")
@@ -405,5 +565,7 @@ def main(argv):
     cond, args = scope(project, account)
     here, = c.execute("select count(*) from chats ch where " + cond, args).fetchone()
     shared = c.execute("select 1 from shared where project=?", (project,)).fetchone()
+    remote, = c.execute("select count(*) from remote").fetchone()
+    print("Sync with other devices: %s" % ("on, %d chats from other devices" % remote if os.path.isdir(sync_dir()) else "off"))
     print("Memory notes in new chats: %s\nThis login (%s) can see %d of %d chats, %d in this project%s" % (
         "on" if hook_is_on() else "off", label, mine, total, here, " (shared by both accounts)" if shared else ""))

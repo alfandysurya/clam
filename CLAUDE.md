@@ -22,6 +22,9 @@ clam = Claude account management (earlier name: claude-accounts). When the user 
 4. Tell the user to restart open Claude sessions to see the status line and load the `switch-account` skill
    ("switch to work", "which account am I on?").
 
+Chat memory sync between devices: only when the user asks, run `clam memory sync <their private repo URL>` on
+the new device. It refuses public repos; never work around that.
+
 Remove: `clam uninstall` (logins stay; `claude2 auth logout` removes the second one).
 
 Rules:

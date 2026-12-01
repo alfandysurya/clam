@@ -26,6 +26,7 @@ class Memory(unittest.TestCase):
             setattr(mod, name, os.path.join(self.root, val))
         self.addCleanup(setattr, cm, "second_login_since", cm.second_login_since)
         cm.second_login_since = lambda: "2026-06-01T00:00:00"
+        self.popen = cm.subprocess.Popen
         self.addCleanup(setattr, cm.subprocess, "Popen", cm.subprocess.Popen)
         cm.subprocess.Popen = lambda *a, **k: None
         self.c = cm.connect()
@@ -47,6 +48,49 @@ class Memory(unittest.TestCase):
     def hits(self, words, account="claude", **k):
         cm.index(self.c)
         return [r[1] for r in cm.search(self.c, words, P, account, **k)]
+
+    # --- sync between devices
+    def device(self, name):
+        ca.STATE = os.path.join(self.root, name)
+        cm.PROJECTS = os.path.join(self.root, name + "-projects")
+        c = cm.connect()
+        self.addCleanup(c.close)
+        return c
+
+    def test_sync_between_two_devices(self):
+        cm.subprocess.Popen = self.popen
+        bare = os.path.join(self.root, "remote.git")
+        cm.git("init", "-q", "--bare", bare, cwd=self.root)
+        a = self.device("a")
+        self.chat("aaa1", ("user", "mango plan"), ("assistant", "done, result: shipped"))
+        with a:
+            cm.note_seen(a, "aaa1", "claude2")
+        self.assertEqual(cm.sync(a, bare), (1, (0, 0)))
+        with self.assertRaises(cm.SyncError):
+            cm.sync(a, bare)                                       # already set up
+        b = self.device("b")
+        self.chat("bbb1", ("user", "papaya"))
+        self.assertEqual(cm.sync(b, bare)[1], (1, 1))
+        self.assertEqual([r[1] for r in cm.search(b, "mango", P, "claude2")], ["aaa1"])
+        self.assertEqual(cm.search(b, "mango", P, "claude"), [])   # still only the account that ran it
+        self.assertEqual(cm.sync(b)[1], (1, 1))                    # again: no duplicates
+        self.assertEqual(len(cm.search(b, "mango", P, "claude2")), 1)
+        with b:
+            b.execute("insert into forgotten values('aaa1')")
+        self.assertEqual(cm.sync(b)[1], (0, 0))                    # forgotten here stays forgotten
+        ca.STATE = os.path.join(self.root, "a")
+        cm.PROJECTS = os.path.join(self.root, "a-projects")
+        self.assertEqual(cm.sync(a)[1], (1, 1))                    # device a gets b's chat
+        out = cm.git("log", "--format=%an %ae", cwd=bare)
+        self.assertEqual(set(out.split("\n")) - {""}, {"clam clam@localhost"})   # no personal name or email
+
+    def test_sync_helpers(self):
+        self.assertFalse(cm.is_public(os.path.join(self.root, "x.git")))   # not GitHub: nothing to ask
+        self.assertTrue(cm.GITHUB.match("git@github.com:me/notes.git"))
+        home = cm.re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(ca.HOME))
+        self.assertEqual(cm.portable(home + "-Documents-x", True), "~-Documents-x")
+        self.assertEqual(cm.portable("~-Documents-x", False), home + "-Documents-x")
+        self.assertFalse(cm.sync_due())                            # not set up
 
     # --- who may see what
     def test_account_sees_only_chats_it_ran(self):

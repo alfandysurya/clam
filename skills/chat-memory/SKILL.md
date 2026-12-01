@@ -23,4 +23,5 @@ Only when the user asks for it, in their words, this turn:
 | turn memory on / off | `clam memory on` / `off` (notes in every new chat) |
 | share this project between accounts | `clam memory share`, after saying: both accounts will see all chats of this project |
 | stop sharing | `clam memory unshare` |
+| sync with my other devices | `clam memory sync <private repo URL>` (the user makes the empty private repo first) |
 | forget a chat | `clam memory forget <ID>`, after confirming which chat; it cannot be undone |
