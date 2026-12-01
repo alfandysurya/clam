@@ -30,11 +30,28 @@ def w(p, r):
     return {"used_percentage": p, "resets_at": r}
 
 
+def put_claude(folder, code):
+    """A `claude` command in `folder` that runs this Python code. Windows does not run #! files, so it gets a .cmd."""
+    os.makedirs(folder, exist_ok=True)
+    p = os.path.join(folder, "claude_fake.py" if os.name == "nt" else "claude")
+    write(p, "#!%s\n%s" % (sys.executable, code))
+    os.chmod(p, 0o755)
+    if os.name == "nt":
+        write(os.path.join(folder, "claude.cmd"), '@"%s" -I "%s" %%*\n' % (sys.executable, p))
+
+
 class Base(unittest.TestCase):
+    """The real claude is never run: `claude` on PATH and in BIN is a stand-in that fails."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.old = ca.STATE
         ca.STATE = os.path.join(self.tmp.name, "state")
+        blocked = os.path.join(self.tmp.name, "blocked")
+        put_claude(blocked, "raise SystemExit(97)\n")
+        self.addCleanup(setattr, ca, "BIN", ca.BIN)
+        ca.BIN = blocked
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        os.environ["PATH"] = blocked + os.pathsep + os.environ["PATH"]
 
     def tearDown(self):
         ca.STATE = self.old
@@ -175,24 +192,20 @@ class Probe(Base):
         self.assertIsNone(ca.lock("claude", time.time()))                                     # held
         self.assertTrue(ca.lock("claude", time.time() + 121))                                 # stale
 
-    def fake_claude(self, body):
+    def fake_claude(self, code):
         d = os.path.join(self.tmp.name, "bin")
-        os.makedirs(d, exist_ok=True)
-        p = os.path.join(d, "claude")
-        with open(p, "w") as f:
-            f.write("#!/bin/sh\n" + body)
-        os.chmod(p, 0o755)
-        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
-        os.environ["PATH"] = d + ":" + os.environ["PATH"]
+        put_claude(d, code)
+        os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
 
     def test_probe_success_uses_isolated_folder(self):
         reset = "2099-01-01T00:00:00+00:00"
         self.fake_claude(
-            '[ "$CLAUDE_SECURESTORAGE_CONFIG_DIR" = "%s" ] || exit 3\n'
-            '[ "$(pwd -P)" = "$(cd "$CLAUDE_CONFIG_DIR" && pwd -P)" ] || exit 4\n'
-            'ms=$(($(date +%%s)*1000))\n'
-            'printf \'{"cachedUsageUtilization":{"fetchedAtMs":%%s,"utilization":{"five_hour":'
-            '{"utilization":7,"resets_at":"%s"}}}}\' $ms > "$CLAUDE_CONFIG_DIR/.claude.json"\n' % (W2, reset))
+            "import json, os, sys, time\n"
+            "cfg = os.environ['CLAUDE_CONFIG_DIR']\n"
+            "if os.environ.get('CLAUDE_SECURESTORAGE_CONFIG_DIR') != %r: sys.exit(3)\n"
+            "if not os.path.samefile(os.getcwd(), cfg): sys.exit(4)\n"
+            "json.dump({'cachedUsageUtilization': {'fetchedAtMs': time.time() * 1000, 'utilization': {'five_hour':\n"
+            "    {'utilization': 7, 'resets_at': %r}}}}, open(os.path.join(cfg, '.claude.json'), 'w'))\n" % (W2, reset))
         os.makedirs(ca.STATE)
         ca.probe("claude2", ca.lock("claude2", time.time()))
         d = ca.load("claude2")
@@ -201,7 +214,7 @@ class Probe(Base):
         self.assertFalse(os.path.exists(os.path.join(ca.STATE, ".probe-claude2.lock")))     # lock released
 
     def test_probe_failure_backs_off(self):
-        self.fake_claude("exit 1\n")
+        self.fake_claude("raise SystemExit(1)\n")
         os.makedirs(ca.STATE)
         ca.save("claude", {"five_hour": w(50, 9e9), "updated_at": 5})
         ca.probe("claude", ca.lock("claude", time.time()))
@@ -210,6 +223,71 @@ class Probe(Base):
         self.assertEqual(d["updated_at"], 5)                                                  # not marked fresh
         self.assertGreater(d["probe_after"], time.time() + ca.BACKOFF - 10)
         self.assertFalse(ca.should_probe(d, time.time()))
+
+
+class Windows(Base):
+    """Plain assertions on every platform; the failures they guard against happen on Windows."""
+    def test_started_claude_gets_what_windows_needs_and_not_the_parent_session(self):
+        seen = os.path.join(self.tmp.name, "seen.json")
+        put_claude(os.path.join(self.tmp.name, "bin"),
+                   "import json, os\njson.dump(dict(os.environ), open(%r, 'w'))\nprint('{}')\n" % seen)
+        ca.BIN = os.path.join(self.tmp.name, "bin")
+        bin_dir = ca.BIN
+        for k, v in (("SYSTEMROOT", os.environ.get("SYSTEMROOT", "C:\\Windows")), ("USERPROFILE", ca.HOME),
+                     ("CLAUDE_CODE_SESSION_ID", "parent")):
+            old = os.environ.get(k)
+            self.addCleanup(lambda k=k, o=old: os.environ.pop(k, None) if o is None else os.environ.__setitem__(k, o))
+            os.environ[k] = v
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        os.makedirs(ca.STATE)
+        starts = {"cli": lambda: ca.cli(["agents"]), "probe": lambda: ca.probe("claude", ca.lock("claude", time.time())),
+                  "doctor": lambda: ca.doctor(as_json=True)}
+        for name, go in starts.items():
+            with self.subTest(name), contextlib.redirect_stdout(io.StringIO()):
+                if os.path.exists(seen):
+                    os.unlink(seen)
+                go()
+                env = {k.upper(): v for k, v in read(seen).items()}
+                self.assertEqual(env.get("SYSTEMROOT"), os.environ["SYSTEMROOT"])
+                self.assertEqual(env.get("USERPROFILE"), ca.HOME)
+                self.assertNotEqual(env.get("CLAUDE_CODE_SESSION_ID"), "parent")
+
+    def run_saved(self, args, stdin=""):
+        """Run the command clam saves in settings, in an empty home folder. Returns (exit code, output bytes)."""
+        import shlex
+        import subprocess
+        home = os.path.join(self.tmp.name, "home")
+        os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if k not in ca.OVERRIDES}   # also from inside a work chat
+        env.update(HOME=home, USERPROFILE=home)
+        r = subprocess.run(shlex.split(ca.own_command(args)), input=stdin.encode("utf-8"), stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, env=env, timeout=60)
+        return r.returncode, r.stdout
+
+    def test_status_prints_the_account_mark(self):
+        code, out = self.run_saved("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("▶", out.decode("utf-8"))
+
+    def test_settings_keep_non_ascii_text(self):
+        home = os.path.join(self.tmp.name, "home", ".claude")
+        os.makedirs(home)
+        p = os.path.join(home, "settings.json")
+        with open(p, "wb") as f:
+            f.write('{"note": "say “hi” – ▶"}'.encode("utf-8"))      # the bytes of ” are not valid in cp1252
+        code, out = self.run_saved("auto on")
+        self.assertEqual(code, 0, out)
+        with open(p, "rb") as f:
+            d = json.loads(f.read().decode("utf-8"))
+        self.assertEqual(d["note"], "say “hi” – ▶")
+        self.assertIn("Stop", d["hooks"])
+
+    def test_chat_name_of_any_language_is_read(self):
+        d = os.path.join(self.tmp.name, "bin")
+        put_claude(d, r"import sys; sys.stdout.buffer.write('[{\"id\": \"a1\", \"kind\": \"background\", "
+                      r"\"name\": \"\u201d\u65e5\u672c\"}]'.encode('utf-8'))" + "\n")
+        os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
+        self.assertEqual([s["name"] for s in ca.sessions()], ["”日本"])
 
 
 class Settings(Base):
@@ -273,7 +351,7 @@ class Switch(Base):
         self.assertEqual(ca.pick("best", "claude", now, {}.get), "claude2")   # no data: prefer moving
 
 
-FAKE = r"""#!%s
+FAKE = r"""
 import json, os, shutil, sys
 root, a = os.environ["HOME"], sys.argv[1:]
 db = os.path.join(root, "db.json")
@@ -303,7 +381,7 @@ elif a[0] == "--bg":
         json.dump({"providerEnv": {"CLAUDE_SECURESTORAGE_CONFIG_DIR": folder} if folder else {}},
                   open(os.path.join(root, "jobs", short, "state.json"), "w")); save()
     print("backgrounded \xb7 " + short)
-""" % sys.executable
+"""
 
 
 class Move(Base):
@@ -314,14 +392,13 @@ class Move(Base):
         self.root = os.path.realpath(self.tmp.name)
         os.makedirs(os.path.join(self.root, "bin"))
         os.makedirs(os.path.join(self.root, "jobs", self.ID, "tmp"))
-        write(os.path.join(self.root, "bin", "claude"), FAKE)
-        os.chmod(os.path.join(self.root, "bin", "claude"), 0o755)
+        put_claude(os.path.join(self.root, "bin"), FAKE)
         write(os.path.join(self.root, "jobs", self.ID, "tmp", "keep"), "data")
         for target, name, val in ((ca, "JOBS", os.path.join(self.root, "jobs")),
                                   (ca, "PROJECTS", os.path.join(self.root, "projects")), (ca.time, "sleep", lambda s: None)):
             self.addCleanup(setattr, target, name, getattr(target, name))
             setattr(target, name, val)
-        for k, v in {"HOME": self.root, "PATH": os.path.join(self.root, "bin") + ":/usr/bin:/bin", "CLAUDE_JOB_DIR": None,
+        for k, v in {"HOME": self.root, "PATH": os.pathsep.join([os.path.join(self.root, "bin"), "/usr/bin", "/bin"]), "CLAUDE_JOB_DIR": None,
                      "CLAUDE_CODE_SESSION_ID": "parent", ca.VAR: None}.items():
             old = os.environ.get(k)
             self.addCleanup(lambda k=k, o=old: os.environ.pop(k, None) if o is None else os.environ.__setitem__(k, o))
@@ -830,6 +907,8 @@ class Route(Base):
         ca.save("claude", {"five_hour": w(92, time.time() + 999)})
         ca.save("claude2", {"five_hour": w(10, time.time() + 999)})
         got = []
+        self.addCleanup(setattr, ca.subprocess, "call", ca.subprocess.call)
+        ca.subprocess.call = lambda argv, env: got.append((argv[1:], env.get(ca.VAR)))     # Windows
         self.addCleanup(setattr, ca.os, "execve", ca.os.execve)
         ca.os.execve = lambda exe, argv, env: got.append((argv[1:], env.get(ca.VAR)))
         with contextlib.redirect_stderr(io.StringIO()):

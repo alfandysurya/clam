@@ -110,7 +110,7 @@ def listing(names):
     each run before any model call."""
     runs = {n: subprocess.Popen([exe(), "-p", "--model", NO_MODEL, "--output-format", "stream-json", "--verbose"] + QUIET
                                 + ["--", "x"], env=env_for(n), cwd=workdir(), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")
             for n in names}
     found = {}
     for n, p in runs.items():
@@ -322,7 +322,7 @@ def ask(args, retried=False):
         return 0
     started = time.time()
     p = subprocess.Popen([exe()] + command(k, tools, all_tools, cat, plan, model), env=env_for(to), cwd=workdir(),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

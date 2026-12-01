@@ -61,6 +61,11 @@ VERIFY_EVERY = 60 * 60  # check live numbers against the probe at least this oft
 BACKOFF = 60 * 60       # Claude Code itself waits about an hour after a 429
 LIVE_FOR = 120          # data younger than this is shown as "live"
 REFRESH = 30            # status line rerun interval (seconds), keeps countdowns and resets current
+# Kept in the environment of every Claude started here. The second part exists only on Windows, where Claude Code does
+# not start without SYSTEMROOT, and finds the home folder, its login and Git Bash through the others.
+KEEP = ("HOME", "USER", "LOGNAME", "PATH", "LANG",
+        "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+        "PROGRAMFILES", "TEMP", "TMP")
 OVERRIDES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", VAR)
 
 
@@ -211,7 +216,7 @@ def probe(name, lock_path):
         cfg = os.path.join(STATE, "probe-" + name)
         os.makedirs(cfg, mode=0o700, exist_ok=True)
         claude = shutil.which("claude") or os.path.join(BIN, "claude")
-        env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "TMPDIR") if k in os.environ}
+        env = keep_env("TMPDIR")
         env.update({"CLAUDE_CONFIG_DIR": cfg, VAR: folder})
         try:
             subprocess.run([claude, "-p", "--no-session-persistence", "/usage"], cwd=cfg, env=env, timeout=60,
@@ -315,9 +320,13 @@ def pick(target, me, now, loads=None):
     return names[target]
 
 
+def keep_env(*more):
+    return {k: os.environ[k] for k in KEEP + more if k in os.environ}
+
+
 def clean_env():
     """Environment for starting Claude from inside a session: without the parent session's CLAUDE_* variables."""
-    return {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "SHELL", "TMPDIR") if k in os.environ}
+    return keep_env("SHELL", "TMPDIR")
 
 
 def cli(args, cwd=None, extra=None, timeout=120):
@@ -325,7 +334,7 @@ def cli(args, cwd=None, extra=None, timeout=120):
     exe = shutil.which("claude") or os.path.join(BIN, "claude")
     try:
         r = subprocess.run([exe] + args, cwd=cwd, env=dict(clean_env(), TERM="dumb", **(extra or {})),
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+                           stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, r.stdout + r.stderr
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
@@ -686,7 +695,7 @@ def auth(action, target):
     if action == "login":
         print("Log in to %s (%s). Sign in with the %s account in the browser." % (label_of(name), name, label_of(name)))
         return subprocess.call([exe, "auth", "login"], env=env)
-    r = subprocess.run([exe, "auth", "logout"], env=env, capture_output=True, text=True)
+    r = subprocess.run([exe, "auth", "logout"], env=env, capture_output=True, encoding="utf-8", errors="replace")
     print("Logged out of %s." % label_of(name) if r.returncode == 0 else "Logout failed: " + (r.stdout + r.stderr).strip())
     return r.returncode
 
@@ -756,11 +765,12 @@ def doctor(as_json=False):
     for k in OVERRIDES:
         if os.environ.get(k) is not None:
             say("WARN", "%s is set in this shell; it changes which login both commands use" % k)
-    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG") if k in os.environ}
+    env = keep_env()
     orgs = {}
     for name, label, folder in ACCOUNTS:
         try:
-            r = subprocess.run([shutil.which(name) or os.path.join(BIN, name), "auth", "status"], env=env, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([shutil.which(name) or os.path.join(BIN, name), "auth", "status"], env=env,
+                               capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             s = json.loads(r.stdout)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             say("FAIL", "%s auth status: %s" % (name, e))
