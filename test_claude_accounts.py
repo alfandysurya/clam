@@ -237,6 +237,19 @@ class Settings(Base):
             self.assertEqual(f.read(), "{broken")                    # untouched
 
 
+class SavedPython(Base):
+    def test_virtualenv_is_never_saved(self):
+        import subprocess
+        import venv
+        v = os.path.join(os.path.realpath(self.tmp.name), "venv")
+        venv.create(v, symlinks=True, with_pip=False)
+        code = "import sys; sys.path.insert(0, %r); import claude_accounts as ca; print(ca.status_python())" % ca.REPO
+        got = subprocess.run([os.path.join(v, "bin", "python3"), "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertFalse(got.stdout.strip().startswith(v))
+        self.assertTrue(os.path.exists(got.stdout.strip()))
+
+
 class Switch(Base):
     def test_pick(self):
         now = 1000

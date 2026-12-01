@@ -654,14 +654,16 @@ def own_command(args=""):
 
 
 def status_python():
-    """A python3 that stays put: the macOS system one stays usable across Command Line Tools updates,
-    a virtualenv may be deleted later."""
-    exe = os.path.realpath(sys.executable)
-    if exe.startswith(("/Library/Developer/", "/Applications/Xcode")) and os.path.exists("/usr/bin/python3"):
-        return "/usr/bin/python3"
+    """A python3 that stays put, for commands saved in settings: the macOS system one stays usable across Command
+    Line Tools updates; a virtualenv may be deleted later, so the Python it was made from is used instead."""
+    exe = sys.executable
     if sys.prefix != sys.base_prefix:
-        sys.exit("run install with a python3 outside a virtualenv")
-    return sys.executable
+        exe = getattr(sys, "_base_executable", None) or os.path.join(sys.base_prefix, "bin", "python3")
+        if not os.path.exists(exe) or os.path.realpath(exe).startswith(os.path.realpath(sys.prefix) + os.sep):
+            sys.exit("no python3 outside this virtualenv was found: deactivate it, then try again")
+    if os.path.realpath(exe).startswith(("/Library/Developer/", "/Applications/Xcode")) and os.path.exists("/usr/bin/python3"):
+        return "/usr/bin/python3"
+    return exe
 
 
 def install(force=False):
