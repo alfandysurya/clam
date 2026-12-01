@@ -1,0 +1,27 @@
+#!/bin/sh
+# Install or update claude-accounts on this device. Safe to run again.
+#   git clone https://github.com/alfandysurya/claude-accounts.git ~/.local/share/claude-accounts
+#   sh ~/.local/share/claude-accounts/install.sh
+# Extra arguments go to `claude_accounts.py install` (for example --force).
+set -eu
+URL="${CLAUDE_ACCOUNTS_URL:-https://github.com/alfandysurya/claude-accounts.git}"
+DIR="${CLAUDE_ACCOUNTS_DIR:-$HOME/.local/share/claude-accounts}"
+
+PY=$(command -v python3 || true)
+if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
+  echo "python3 (3.6 or newer) is required. On macOS: xcode-select --install" >&2; exit 1
+fi
+
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
+if [ -n "$HERE" ] && [ -f "$HERE/claude_accounts.py" ]; then
+  DIR=$HERE                                   # run from a clone: use it as is
+elif [ -d "$DIR/.git" ]; then
+  git -C "$DIR" pull --ff-only -q             # update an earlier install
+else
+  command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
+  mkdir -p "$(dirname "$DIR")"
+  git clone -q "$URL" "$DIR"
+fi
+
+"$PY" -I "$DIR/claude_accounts.py" install "$@"
+command -v claude >/dev/null || echo "Claude Code is not on PATH yet: install it first, then run claude-accounts doctor."

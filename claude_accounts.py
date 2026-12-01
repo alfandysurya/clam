@@ -267,13 +267,17 @@ def doctor():
         say("OK" if s.get("loggedIn") else "FAIL", "%s (%s): %s, plan %s" % (
             name, label, "logged in" if s.get("loggedIn") else "NOT logged in: run `%s auth login`" % name,
             s.get("subscriptionType")))
-        found = subprocess.run(["security", "find-generic-password", "-s", keychain_service(folder)],
-                               capture_output=True).returncode == 0
-        say("OK" if found else "WARN", "%s Keychain item %r %s" % (name, keychain_service(folder),
-                                                                  "present" if found else "missing"))
         plain = os.path.join(folder or os.path.join(HOME, ".claude"), ".credentials.json")
-        if os.path.exists(plain):
-            say("WARN", "plaintext login file %s exists (Keychain was not used)" % plain)
+        if sys.platform == "darwin":
+            found = subprocess.run(["security", "find-generic-password", "-s", keychain_service(folder)],
+                                   capture_output=True).returncode == 0
+            say("OK" if found else "WARN", "%s Keychain item %r %s" % (name, keychain_service(folder),
+                                                                      "present" if found else "missing"))
+            if os.path.exists(plain):
+                say("WARN", "plaintext login file %s exists (Keychain was not used)" % plain)
+        elif os.path.exists(plain):   # Linux keeps the login in this file by design
+            mode = os.stat(plain).st_mode & 0o777
+            say("OK" if mode & 0o077 == 0 else "FAIL", "%s login file %s, mode %o" % (name, plain, mode))
     vals = [v for v in orgs.values() if v]
     if len(vals) == len(ACCOUNTS):
         say("OK" if len(set(vals)) == len(vals) else "FAIL",
@@ -327,9 +331,20 @@ def set_statusline(value, force=False):
     os.replace(tmp, SETTINGS)
 
 
+def status_python():
+    """A python3 that stays put: the macOS system one stays usable across Command Line Tools updates,
+    a virtualenv may be deleted later."""
+    exe = os.path.realpath(sys.executable)
+    if exe.startswith(("/Library/Developer/", "/Applications/Xcode")) and os.path.exists("/usr/bin/python3"):
+        return "/usr/bin/python3"
+    if sys.prefix != sys.base_prefix:
+        sys.exit("run install with a python3 outside a virtualenv")
+    return sys.executable
+
+
 def install(force=False):
     # Settings first: it is the step that refuses most often, so a refusal leaves nothing half done.
-    py = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
+    py = status_python()
     set_statusline({"type": "command", "command": "%s -I %s" % (py, shlex.quote(os.path.join(REPO, "claude_accounts.py"))),
                     "refreshInterval": REFRESH}, force)
     for _, _, folder in ACCOUNTS:
@@ -342,7 +357,9 @@ def install(force=False):
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
     if BIN not in os.environ.get("PATH", "").split(":"):
-        print("Add %s to PATH" % BIN)
+        rc = "~/.zshrc" if os.environ.get("SHELL", "").endswith("zsh") else "~/.bashrc"
+        print("%s is not on PATH. Add this line to %s, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\""
+              % (BIN, rc))
     print("Installed. Restart open Claude sessions, then run: claude-accounts doctor")
 
 

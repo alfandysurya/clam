@@ -9,18 +9,25 @@ Two Claude Code accounts on one Mac, with no `/login` back and forth.
 
 Only the login is separate. Settings, skills, plugins, MCP servers, history and memory stay shared in `~/.claude`.
 Based on the undocumented `CLAUDE_SECURESTORAGE_CONFIG_DIR` variable
-([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)); checked on macOS with Claude Code 2.1.333.
+([article](https://zenn.dev/tksfjt1024/articles/4c6ba677040904)); checked with Claude Code 2.1.333 (macOS: login in the Keychain; Linux: in `~/.claude-account2/.credentials.json`).
 
-## Install
+## Install on a device
+
+Tell Claude Code: **"install github.com/alfandysurya/claude-accounts"**. It follows [CLAUDE.md](CLAUDE.md).
+Or by hand:
 
 ```sh
-python3 claude_accounts.py install     # links claude2 + claude-accounts into ~/.local/bin, sets the status line
-claude2 auth login                     # once, in a normal terminal; sign in with the second account
-claude-accounts doctor                 # checks the two logins are separate
+git clone https://github.com/alfandysurya/claude-accounts.git ~/.local/share/claude-accounts
+sh ~/.local/share/claude-accounts/install.sh   # links claude2 + claude-accounts into ~/.local/bin, sets the status line
+claude2 auth login                             # once per device, in a normal terminal, with the second account
+claude-accounts doctor                         # every line OK = the two logins are separate
 ```
 
+Update: run `install.sh` again. Needs macOS or Linux, Claude Code, git and python3 3.6+ (macOS:
+`xcode-select --install`). Logins are per device: run `claude2 auth login` on each one.
+
 Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
-`claude-accounts uninstall` removes the commands, the status line and the usage cache. Logins stay in the Keychain.
+`claude-accounts uninstall` removes the commands, the status line and the usage cache. Logins stay.
 
 ## Switch account
 
