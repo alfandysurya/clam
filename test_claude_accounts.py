@@ -204,6 +204,17 @@ class Settings(Base):
         self.assertEqual(read(p), {"theme": "dark"})
         self.assertTrue(os.path.exists(p + ".bak-claude-accounts"))
 
+    def test_new_device_without_settings(self):
+        p = os.path.join(self.tmp.name, "fresh", ".claude", "settings.json")
+        old, ca.SETTINGS = ca.SETTINGS, p
+        self.addCleanup(setattr, ca, "SETTINGS", old)
+        ca.set_statusline({"type": "command", "command": "x/claude_accounts.py"})
+        self.assertEqual(read(p), {"statusLine": {"type": "command", "command": "x/claude_accounts.py"}})
+        write(p, "{broken")
+        with self.assertRaises(SystemExit):
+            ca.set_statusline({"type": "command", "command": "x/claude_accounts.py"})
+        self.assertEqual(open(p).read(), "{broken")                   # untouched
+
 
 if __name__ == "__main__":
     unittest.main()

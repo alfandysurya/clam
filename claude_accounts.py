@@ -311,8 +311,15 @@ def ours(cmd):
 
 
 def set_statusline(value, force=False):
-    with open(SETTINGS) as f:
-        d = json.load(f)
+    try:
+        with open(SETTINGS) as f:
+            d = json.load(f)
+    except FileNotFoundError:   # new device: Claude Code has not written settings yet
+        d = {}
+    except ValueError as e:
+        sys.exit("cannot read %s (%s): fix it, then run install again" % (SETTINGS, e))
+    if not isinstance(d, dict):
+        sys.exit("%s is not a JSON object: fix it, then run install again" % SETTINGS)
     cur = (d.get("statusLine") or {}).get("command", "")
     if cur and not ours(cur) and not force:
         sys.exit("refusing to replace your status line %r (use --force)" % cur)
@@ -322,12 +329,13 @@ def set_statusline(value, force=False):
         d.pop("statusLine", None)
     else:
         d["statusLine"] = value
-    if not os.path.exists(SETTINGS + ".bak-claude-accounts"):
+    if os.path.exists(SETTINGS) and not os.path.exists(SETTINGS + ".bak-claude-accounts"):
         shutil.copy2(SETTINGS, SETTINGS + ".bak-claude-accounts")
+    os.makedirs(os.path.dirname(SETTINGS), mode=0o700, exist_ok=True)
     tmp = SETTINGS + ".tmp-claude-accounts"
     with open(tmp, "w") as f:
         f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-    os.chmod(tmp, os.stat(SETTINGS).st_mode & 0o777)
+    os.chmod(tmp, os.stat(SETTINGS).st_mode & 0o777 if os.path.exists(SETTINGS) else 0o644)
     os.replace(tmp, SETTINGS)
 
 
