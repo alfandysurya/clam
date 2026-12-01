@@ -25,4 +25,5 @@ Rules:
 - Never use `/usage`, `/status` or the email in `claude auth status` to tell the accounts apart: both accounts
   share `~/.claude.json`, so those show one account's data for the other. Use the status line or
   `subscriptionType`.
-- Tests: `python3 -I test_claude_accounts.py`.
+- Memory is off after install. Run `claude-accounts memory on` or `share` only when the user asks for it.
+- Tests: `python3 -I test_claude_accounts.py` and `python3 -I test_claude_memory.py`.

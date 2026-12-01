@@ -55,18 +55,26 @@ class Account(unittest.TestCase):
 
 
 class Merge(unittest.TestCase):
-    def test_rules(self):
+    def one(self, old, new, others=(), now=1000):
         k = "five_hour"
-        self.assertEqual(ca.merge({k: w(40, 6000)}, {k: w(30, 6000)}), {k: w(40, 6000)})   # no rollback
-        self.assertEqual(ca.merge({k: w(40, 6000)}, {k: w(41, 6010)}), {k: w(41, 6010)})   # same window, jitter
-        self.assertEqual(ca.merge({k: w(90, 6000)}, {k: w(2, 60000)}), {k: w(2, 60000)})   # new window
-        self.assertEqual(ca.merge({k: w(2, 60000)}, {k: w(90, 6000)}), {k: w(2, 60000)})   # stale session late
-        self.assertEqual(ca.merge({"seven_day": w(5, 9)}, {k: w(1, 9)}), {"seven_day": w(5, 9), k: w(1, 9)})
+        out, rej = ca.merge_live({k: old} if old else {}, {k: new}, [{k: o} for o in others], now)
+        return out.get(k), rej
+
+    def test_rules(self):
+        self.assertEqual(self.one(w(40, 6000), w(30, 6000)), (w(40, 6000), False))     # idle session: no rollback
+        self.assertEqual(self.one(w(40, 6000), w(41, 6010)), (w(41, 6010), False))     # same window, jitter
+        self.assertEqual(self.one(w(90, 900), w(2, 60000)), (w(2, 60000), False))      # ours ended: new window
+        self.assertEqual(self.one(w(2, 60000), w(90, 6000)), (w(2, 60000), True))      # stale session
+        self.assertEqual(self.one(w(69, 6000), w(11, 90000)), (w(69, 6000), True))     # other login's later window
+        self.assertEqual(self.one(None, w(11, 90000), [w(11, 90000)]), (None, True))   # really the other account's
+        self.assertEqual(self.one(w(90, 900), w(11, 90000), [w(9, 90030)]), (None, True))
+        self.assertEqual(self.one(w(5, 90000), w(6, 90000), [w(9, 90000)]), (w(6, 90000), False))   # same reset by chance
+        self.assertEqual(self.one(None, w(50, 900)), (None, True))                      # already over
 
     def test_bad_input(self):
         for bad in (None, 5, "x", {}, {"used_percentage": None, "resets_at": 1},
                     {"used_percentage": True, "resets_at": 1}, {"used_percentage": 1}):
-            self.assertEqual(ca.merge({}, {"five_hour": bad}), {})
+            self.assertEqual(ca.merge_live({}, {"five_hour": bad}, [], 0), ({}, False))
 
 
 class UsageCache(unittest.TestCase):
@@ -132,6 +140,16 @@ class Render(Base):
         ca.statusline(io.StringIO(inp), {}, 9000, probes=False)
         self.assertEqual(ca.load("claude")["updated_at"], 8000)
 
+    def test_moved_session_cannot_leak_other_login(self):
+        now = 1000
+        ca.save("claude", {"seven_day": w(11, 90000), "updated_at": now})
+        ca.save("claude2", {"seven_day": w(69, 50000), "updated_at": 5, "probe_after": 7, "probed_at": 5})
+        inp = json.dumps({"rate_limits": {"seven_day": w(11, 90000)}})
+        self.assertIn(" 69%", ca.statusline(io.StringIO(inp), {ca.VAR: W2}, now, probes=False))
+        self.assertEqual(ca.load("claude2")["updated_at"], 5)      # not marked fresh, so the probe still runs
+        ca.record_probe("claude2", {"seven_day": w(3, 70000)}, now, 9)
+        self.assertEqual(ca.load("claude2")["seven_day"], w(3, 70000))   # probe replaces
+
     def test_corrupt_state_file(self):
         os.makedirs(ca.STATE)
         write(os.path.join(ca.STATE, "claude.json"), "[1,2")
@@ -142,9 +160,11 @@ class Probe(Base):
     def test_schedule(self):
         now = 100000
         self.assertTrue(ca.should_probe({}, now))
-        self.assertFalse(ca.should_probe({"updated_at": now - 60}, now))                      # fresh
+        self.assertFalse(ca.should_probe({"updated_at": now - 60, "probed_at": now}, now))   # fresh
         self.assertFalse(ca.should_probe({"updated_at": 0, "probe_after": now + 1}, now))    # backoff
         self.assertTrue(ca.should_probe({"updated_at": now - ca.PROBE_EVERY}, now))
+        self.assertFalse(ca.should_probe({"updated_at": now, "probed_at": now - 60}, now))
+        self.assertTrue(ca.should_probe({"updated_at": now, "probed_at": now - ca.VERIFY_EVERY}, now))
 
     def test_lock(self):
         os.makedirs(ca.STATE)
@@ -213,7 +233,8 @@ class Settings(Base):
         write(p, "{broken")
         with self.assertRaises(SystemExit):
             ca.set_statusline({"type": "command", "command": "x/claude_accounts.py"})
-        self.assertEqual(open(p).read(), "{broken")                   # untouched
+        with open(p) as f:
+            self.assertEqual(f.read(), "{broken")                    # untouched
 
 
 class Switch(Base):
@@ -236,18 +257,172 @@ class Switch(Base):
         self.assertEqual(ca.pick("best", "claude2", now, u.get), "claude")
         self.assertEqual(ca.pick("best", "claude", now, {}.get), "claude2")   # no data: prefer moving
 
-    def test_command(self):
-        c = ca.switch_command("claude2", "/a b/it's", "1234-uuid", False)
-        self.assertEqual(c, "cd '/a b/it'\"'\"'s' && %s --resume 1234-uuid --fork-session" % os.path.join(ca.BIN, "claude2"))
-        self.assertTrue(ca.switch_command("claude", "/x", None, False).endswith("--continue --fork-session"))
-        self.assertIn("env -u %s " % ca.VAR, ca.switch_command("claude", "/x", None, True))
-        self.assertFalse(ca.switch_command("claude2", "/x", "id", True).endswith("--fork-session"))   # --new
 
-    def test_applescript_quoting(self):
-        s = ca.applescript("Apple_Terminal", 'cd "/a\\b" && x')
-        self.assertIn('do script "cd \\"/a\\\\b\\" && x"', s)
-        self.assertIn("write text", ca.applescript("iTerm.app", "x"))
-        self.assertIsNone(ca.applescript("vscode", "x"))                       # unknown terminal: print instead
+FAKE = r"""#!%s
+import json, os, shutil, sys
+root, a = os.environ["HOME"], sys.argv[1:]
+db = os.path.join(root, "db.json")
+d = json.load(open(db))
+open(os.path.join(root, "calls"), "a").write(json.dumps([a, os.environ.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
+                                                           os.environ.get("CLAUDE_CODE_SESSION_ID")]) + "\n")
+def save(): json.dump(d, open(db, "w"))
+if a[0] == "agents":
+    print(json.dumps(d["list"]))
+elif a[0] == "stop":
+    for s in d["list"]:
+        if s["id"] == a[1] and d["mode"] != "nostop": s["pid"] = None; s["status"] = None
+    save()
+elif a[0] == "rm" and d["mode"] != "norm":
+    d["list"] = [s for s in d["list"] if s["id"] != a[1]]; save()
+    shutil.rmtree(os.path.join(root, "jobs", a[1]))
+elif a[0] == "--bg":
+    sid = a[a.index("--resume") + 1]
+    folder = os.environ.get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+    if d["mode"] == "dead" or (d["mode"] == "nowork" and folder): sys.exit("login failed")
+    short = sid[:8]
+    assert d["mode"] == "norm" or os.path.isfile(os.path.join(root, "jobs", short, "tmp", "keep"))
+    if d["mode"] != "norm":
+        d["list"].append({"id": short, "sessionId": sid, "kind": "background", "cwd": root, "name": "My chat", "status": "idle", "pid": 2})
+        json.dump({"providerEnv": {"CLAUDE_SECURESTORAGE_CONFIG_DIR": folder} if folder else {}},
+                  open(os.path.join(root, "jobs", short, "state.json"), "w")); save()
+    print("backgrounded \xb7 " + short)
+""" % sys.executable
+
+
+class Move(Base):
+    ID, SID = "aaaa1111", "aaaa1111-2222"
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.realpath(self.tmp.name)
+        os.makedirs(os.path.join(self.root, "bin"))
+        os.makedirs(os.path.join(self.root, "jobs", self.ID, "tmp"))
+        write(os.path.join(self.root, "bin", "claude"), FAKE)
+        os.chmod(os.path.join(self.root, "bin", "claude"), 0o755)
+        write(os.path.join(self.root, "jobs", self.ID, "tmp", "keep"), "data")
+        for target, name, val in ((ca, "JOBS", os.path.join(self.root, "jobs")), (ca.time, "sleep", lambda s: None)):
+            self.addCleanup(setattr, target, name, getattr(target, name))
+            setattr(target, name, val)
+        for k, v in {"HOME": self.root, "PATH": os.path.join(self.root, "bin") + ":/usr/bin:/bin", "CLAUDE_JOB_DIR": None,
+                     "CLAUDE_CODE_SESSION_ID": "parent", ca.VAR: None}.items():
+            old = os.environ.get(k)
+            self.addCleanup(lambda k=k, o=old: os.environ.pop(k, None) if o is None else os.environ.__setitem__(k, o))
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.setup()
+
+    def setup(self, mode="ok", status="idle", **state):
+        st = {"name": "My chat", "providerEnv": {}, "inFlight": {"tasks": 0, "queued": 0},
+              "respawnFlags": ["--permission-mode", "auto", "-n", "Old name", "--model", "opus"]}
+        st.update(state)
+        write(os.path.join(self.root, "jobs", self.ID, "state.json"), json.dumps(st))
+        write(os.path.join(self.root, "db.json"), json.dumps({"mode": mode, "list": [
+            {"id": self.ID, "sessionId": self.SID, "kind": "background", "cwd": self.root, "name": "My chat", "status": status, "pid": 1}]}))
+        write(os.path.join(self.root, "calls"), "")
+
+    def calls(self):
+        with open(os.path.join(self.root, "calls")) as f:
+            return [c for c in map(json.loads, f) if c[0][0] != "agents"]
+
+    def unharmed(self):
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "jobs", self.ID, "tmp", "keep")))
+        self.assertFalse(os.path.isdir(os.path.join(ca.STATE, "moving-" + self.ID)))
+
+    def run_switch(self, *argv):
+        out, old = io.StringIO(), sys.stdout
+        sys.stdout = out
+        try:
+            ca.switch(list(argv))
+        finally:
+            sys.stdout = old
+        return out.getvalue()
+
+    def test_moves_same_chat_and_keeps_files_and_options(self):
+        self.assertEqual(ca.move(self.ID, "claude2", "-push it"), (True, "moved to work"))
+        c = self.calls()
+        self.assertEqual([x[0][0] for x in c], ["stop", "rm", "--bg"])
+        self.assertEqual(c[2][0], ["--bg", "--resume", self.SID, "--permission-mode", "auto", "--model", "opus", "-n", "My chat",
+                                   "--", "-push it"])
+        self.assertEqual(c[2][1], W2)
+        self.assertIsNone(c[2][2])                                  # parent session's variables are not passed on
+        self.assertEqual(len(ca.sessions()), 1)                     # no copy
+        self.assertEqual(ca.job_account(ca.job(self.ID)), "claude2")
+        self.unharmed()
+        self.assertEqual(ca.move(self.ID, "claude2"), (True, "already on work"))
+        self.assertEqual(ca.move(self.ID, "claude"), (True, "moved to personal"))
+        self.assertIsNone(self.calls()[-1][1])
+
+    def test_failed_start_is_put_back(self):
+        self.setup(mode="nowork")
+        ok, msg = ca.move(self.ID, "claude2")
+        self.assertFalse(ok)
+        self.assertIn("put back on personal", msg)
+        self.assertEqual(ca.job_account(ca.job(self.ID)), "claude")
+        self.unharmed()
+
+    def test_total_failure_keeps_files_and_tells_how_to_resume(self):
+        self.setup(mode="dead")
+        ok, msg = ca.move(self.ID, "claude2")
+        self.assertFalse(ok)
+        self.assertIn("claude --resume " + self.SID, msg)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "jobs", self.ID, "tmp", "keep")))
+        self.assertTrue(os.path.isfile(os.path.join(ca.STATE, "moving-" + self.ID, "state.json")))   # doctor reports it
+
+    def test_stop_or_rm_refused_changes_nothing(self):
+        for mode in ("nostop", "norm"):
+            self.setup(mode=mode)
+            wait = ca.wait_until
+            ca.wait_until = lambda t, s, step=2: wait(t, min(s, 1), step)
+            try:
+                self.assertFalse(ca.move(self.ID, "claude2")[0])
+            finally:
+                ca.wait_until = wait
+            self.assertEqual(ca.job_account(ca.job(self.ID)), "claude")
+            self.unharmed()
+
+    def test_refusals_run_nothing(self):
+        for kw, why in (({"worktreePath": "/w"}, "worktree"), ({"providerEnv": {ca.VAR: "/elsewhere"}}, "not in claude_accounts"),
+                        ({"status": "busy"}, "busy"), ({"inFlight": {"tasks": 1}}, "busy")):
+            self.setup(**kw)
+            with self.assertRaises(SystemExit) as e:
+                self.run_switch("work", "--session", self.ID)
+            self.assertIn(why, str(e.exception))
+            self.assertEqual(self.calls(), [])
+        for bad in (["work", "--bogus"], ["work", "extra"], ["work", "--session"], ["work", "--session", "nope"], ["bogus"]):
+            self.setup()
+            with self.assertRaises(SystemExit):
+                self.run_switch(*bad)
+            self.assertEqual(self.calls(), [])
+
+    def test_find(self):
+        l = [{"id": "a1", "sessionId": "a1-x", "name": "Report"}, {"id": "b2", "sessionId": "b2-x", "name": "Report 2"},
+             {"id": "c3", "sessionId": "c3-x", "name": None}]
+        self.assertEqual(ca.find("b2", l)["id"], "b2")
+        self.assertEqual(ca.find("report", l)["id"], "a1")         # exact name first
+        self.assertEqual(ca.find("port 2", l)["id"], "b2")
+        with self.assertRaises(SystemExit):
+            ca.find("rep", l)                                      # two matches: lists IDs
+
+    def test_this_chat_is_queued_not_stopped(self):
+        os.environ["CLAUDE_JOB_DIR"] = os.path.join(self.root, "jobs", self.ID)
+        started, popen = [], ca.subprocess.Popen
+        ca.subprocess.Popen = lambda a, **k: started.append((a, k)) if "move" in a else popen(a, **k)
+        self.addCleanup(setattr, ca.subprocess, "Popen", popen)
+        out = self.run_switch("work", "--then", "push")
+        self.assertIn("no copy", out)
+        self.assertEqual(started[0][0][-4:], ["move", self.ID, "claude2", "push"])
+        self.assertEqual(self.calls(), [])
+        self.assertIn("already on personal", self.run_switch("personal"))
+
+    def test_terminal_chat_gets_one_command(self):
+        out = self.run_switch("work")
+        self.assertIn("claude2 --resume parent", out)
+        self.assertNotIn("fork", out)
+        self.assertIn("claude2", self.run_switch("work", "--new"))
+        del os.environ["CLAUDE_CODE_SESSION_ID"]
+        self.assertIn("Not inside a chat", self.run_switch("work"))
+
+    def test_list_shows_login(self):
+        self.assertIn("personal  %s  My chat" % self.ID, ca.listing())
 
 
 if __name__ == "__main__":

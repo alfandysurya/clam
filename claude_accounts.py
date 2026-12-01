@@ -8,10 +8,10 @@
   claude-accounts uninstall   undo install (logins and ~/.claude stay)
   claude-accounts doctor      check that the two logins are still separate
   claude-accounts status      which account this session uses, usage of both
-  claude-accounts switch [claude|claude2|personal|work|other|best] [--new] [--print] [--bg] [--session ID]
-                              open the other account on a copy of this chat: new terminal window, or a
-                              background session when run inside one (or with --bg)
-  claude-accounts             status line (reads Claude Code's JSON on stdin)
+  claude-accounts list        every background chat and the login it uses
+  claude-accounts switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+                              move this chat (or another) to the other login: same chat, same ID, no copy
+  claude-accounts memory      search past chats, or give new chats notes from them (see: memory help)
 
 Usage numbers:
   - active account: `rate_limits` from every reply (exact, no extra request)
@@ -39,9 +39,11 @@ STATE = os.path.join(HOME, ".claude", "account-usage")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 BIN = os.path.join(HOME, ".local", "bin")
 SKILLS = os.path.join(HOME, ".claude", "skills")
+JOBS = os.path.join(HOME, ".claude", "jobs")
 REPO = os.path.dirname(os.path.realpath(__file__))
 WINDOWS = (("5h", "five_hour"), ("7d", "seven_day"))
 PROBE_EVERY = 15 * 60   # usage endpoint is rate limited per login; 429 after ~7 calls in 15 min
+VERIFY_EVERY = 60 * 60  # check live numbers against the probe at least this often
 BACKOFF = 60 * 60       # Claude Code itself waits about an hour after a 429
 LIVE_FOR = 120          # data younger than this is shown as "live"
 REFRESH = 30            # status line rerun interval (seconds), keeps countdowns and resets current
@@ -71,15 +73,30 @@ def window(w):
     return {"used_percentage": p, "resets_at": r}
 
 
-def merge(old, new):
-    """Per window: the later window wins; inside one window usage only grows,
-    so an idle session with old numbers cannot roll it back."""
-    out = {}
+def same_window(a, b):
+    return abs(a["resets_at"] - b["resets_at"]) <= 120
+
+
+def merge_live(old, new, others, now):
+    """Combine a session's numbers with the known ones. Returns (windows, True if any number was rejected).
+    A session can report wrong numbers: an idle one repeats old values, and a background session that was just
+    moved shows its previous login's limits until its first reply. A window cannot change before it resets, so a
+    different one is rejected while ours is running, and so is one that is really another account's."""
+    out, rejected = {}, False
     for _, k in WINDOWS:
-        c = [w for w in (window(old.get(k)), window(new.get(k))) if w]
-        if c:
-            out[k] = max(c, key=lambda w: (round(w["resets_at"] / 60), w["used_percentage"]))
-    return out
+        o, n = window(old.get(k)), window(new.get(k))
+        if o and o["resets_at"] <= now and n and n["resets_at"] > now:
+            o = None
+        if not n:
+            pass
+        elif o and same_window(o, n):
+            n = max(o, n, key=lambda w: w["used_percentage"])   # inside one window usage only grows
+            o = None
+        elif o or n["resets_at"] <= now or any(same_window(n, x) for x in (window(d.get(k)) for d in others) if x):
+            n, rejected = None, True
+        if o or n:
+            out[k] = n or o
+    return out, rejected
 
 
 def from_usage_cache(cfg, since_ms):
@@ -116,17 +133,30 @@ def save(name, d):
     os.replace(tmp, os.path.join(STATE, name + ".json"))
 
 
-def record(name, windows, now, probe_after=None):
+def record_live(name, windows, seen, now):
     d = load(name)
-    out = merge(d, windows)
-    out["updated_at"] = max(now, d.get("updated_at", 0)) if windows else d.get("updated_at", 0)
-    out["probe_after"] = probe_after if probe_after is not None else d.get("probe_after", 0)
+    out, rejected = merge_live(d, windows, [load(n) for n, _, _ in ACCOUNTS if n != name], now)
+    out["updated_at"] = d.get("updated_at", 0) if rejected else max(seen, d.get("updated_at", 0))
+    out.update((k, d.get(k, 0)) for k in ("probe_after", "probed_at"))
     save(name, out)
     return out
 
 
+def record_probe(name, windows, now, probe_after):
+    """The probe is authoritative: its windows replace what sessions reported."""
+    d = load(name)
+    for _, k in WINDOWS:
+        if window(windows.get(k)):
+            d[k] = windows[k]
+    if windows:
+        d["updated_at"] = d["probed_at"] = now
+    d["probe_after"] = probe_after
+    save(name, d)
+
+
 def should_probe(d, now):
-    return now - d.get("updated_at", 0) >= PROBE_EVERY and now >= d.get("probe_after", 0)
+    old = now - d.get("updated_at", 0) >= PROBE_EVERY or now - d.get("probed_at", 0) >= VERIFY_EVERY
+    return old and now >= d.get("probe_after", 0)
 
 
 # ---------- probe ----------
@@ -162,7 +192,7 @@ def probe(name, lock_path):
     """Fetch one account's usage in an isolated config folder, so the shared cache is not used."""
     now = time.time()
     try:
-        record(name, {}, now, probe_after=now + PROBE_EVERY)   # claim the slot before the slow call
+        record_probe(name, {}, now, now + PROBE_EVERY)   # claim the slot before the slow call
         folder = dict((n, f) for n, _, f in ACCOUNTS)[name]
         cfg = os.path.join(STATE, "probe-" + name)
         os.makedirs(cfg, mode=0o700, exist_ok=True)
@@ -179,7 +209,7 @@ def probe(name, lock_path):
                 got = from_usage_cache(json.load(f), now * 1000 - 5000)
         except (OSError, ValueError):
             got = {}
-        record(name, got, time.time(), probe_after=None if got else time.time() + BACKOFF)
+        record_probe(name, got, time.time(), time.time() + (PROBE_EVERY if got else BACKOFF))
     finally:
         try:
             os.unlink(lock_path)
@@ -235,7 +265,7 @@ def statusline(stdin, env, now, probes=True):
     if me is None:
         out.append("\033[1m▶ unknown account\033[0m  %s=%s (not in claude_accounts.py)" % (VAR, env.get(VAR)))
     for name, label, _ in sorted(ACCOUNTS, key=lambda a: a[0] != me):
-        d = record(name, got, seen_at(data, now)) if name == me and got else load(name)
+        d = record_live(name, got, seen_at(data, now), now) if name == me and got else load(name)
         if probes and should_probe(d, now):
             spawn_probe(name, now)
         out.append(line(name, label, d, name == me, now))
@@ -268,76 +298,233 @@ def pick(target, me, now, loads=None):
     return names[target]
 
 
-def switch_args(target, session, new):
-    if target == ACCOUNTS[0][0]:   # default login: drop the variable in case the shell exports it
-        args = ["env", "-u", VAR, shutil.which("claude") or os.path.join(BIN, "claude")]
-    else:
-        args = [os.path.join(BIN, target)]
-    if not new:
-        args += (["--resume", session] if session else ["--continue"]) + ["--fork-session"]
-    return args
+def clean_env():
+    """Environment for starting Claude from inside a session: without the parent session's CLAUDE_* variables."""
+    return {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "SHELL", "TMPDIR") if k in os.environ}
 
 
-def switch_command(target, cwd, session, new):
-    return "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in switch_args(target, session, new)))
-
-
-def start_background(args, cwd):
-    """Start the fork as a background session (no terminal needed). Returns its short id or None."""
-    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "TERM", "SHELL", "TMPDIR")
-           if k in os.environ}   # not the parent session's CLAUDE_* variables
+def cli(args, cwd=None, extra=None, timeout=120):
+    """Run the claude command (default login unless `extra` says otherwise). Returns (exit code, output)."""
+    exe = shutil.which("claude") or os.path.join(BIN, "claude")
     try:
-        r = subprocess.run(args + ["--bg"], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    m = re.search(r"backgrounded\W+([0-9a-f]{6,})", r.stdout + r.stderr)
-    return m.group(1) if m else None
+        r = subprocess.run([exe] + args, cwd=cwd, env=dict(clean_env(), TERM="dumb", **(extra or {})),
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, str(e)
 
 
-def applescript(term, cmd):
-    q = '"%s"' % cmd.replace("\\", "\\\\").replace('"', '\\"')
-    if term == "Apple_Terminal":
-        return 'tell application "Terminal"\nactivate\ndo script %s\nend tell' % q
-    if term == "iTerm.app":
-        return ('tell application "iTerm"\nactivate\nif (count of windows) = 0 then\ncreate window with default profile\n'
-                'else\ntell current window to create tab with default profile\nend if\n'
-                'tell current session of current window to write text %s\nend tell' % q)
+def sessions():
+    code, out = cli(["agents", "--json", "--all"])
+    try:
+        return [s for s in json.loads(out) if s.get("kind") == "background" and s.get("id")] if code == 0 else []
+    except ValueError:
+        return []
+
+
+def job(ident):
+    try:
+        with open(os.path.join(JOBS, ident, "state.json")) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def job_account(st):
+    return active(st.get("providerEnv") or {})
+
+
+def find(ref, all_sessions):
+    """One background session by short id, session id, or (part of) its name."""
+    low = ref.lower()
+    for test in (lambda s: low in (s["id"], s.get("sessionId")), lambda s: (s.get("name") or "").lower() == low,
+                 lambda s: low in (s.get("name") or "").lower()):
+        hits = [s for s in all_sessions if test(s)]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            sys.exit("%d sessions match %r, use the ID:\n%s" % (len(hits), ref, "\n".join(
+                "  %s  %-8s  %s" % (s["id"], label_of(job_account(job(s["id"]))), s.get("name")) for s in hits)))
+    sys.exit("no background session matches %r (see: claude-accounts list)" % ref)
+
+
+def label_of(name):
+    return dict((n, l) for n, l, _ in ACCOUNTS).get(name, "unknown")
+
+
+def options(st, name):
+    """Saved start options of a session, with its current name."""
+    out, skip = [], False
+    for f in st.get("respawnFlags") or []:
+        if skip or f in ("-n", "--name"):
+            skip = not skip
+            continue
+        if not f.startswith("--name="):
+            out.append(f)
+    return out + (["-n", name] if name else [])
+
+
+def why_not(s, st):
+    if not st:
+        return "its saved state could not be read"
+    if job_account(st) is None:
+        return "it uses a login that is not in claude_accounts.py"
+    if st.get("worktreePath"):
+        return "it owns a git worktree, which moving could delete"
+    if not s.get("sessionId") or not os.path.isdir(s.get("cwd") or ""):
+        return "its folder no longer exists"
     return None
 
 
+def idle(s, st):
+    fl = st.get("inFlight") or {}
+    return s.get("status") in ("idle", None) and not fl.get("tasks") and not fl.get("queued")
+
+
+def wait_until(test, seconds, step=2):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(step)
+    return False
+
+
+def start(to, s, st, prompt=None):
+    """Resume the session on account `to`. True if it came back under the same id."""
+    folder = dict((n, f) for n, _, f in ACCOUNTS)[to]
+    extra = {VAR: folder} if folder else {}
+    if st.get("bgIsolation"):
+        extra["CLAUDE_BG_ISOLATION"] = st["bgIsolation"]
+    args = ["--bg", "--resume", s["sessionId"]] + options(st, s.get("name")) + (["--", prompt] if prompt else [])
+    code, out = cli(args, cwd=s["cwd"], extra=extra)
+    return re.search(r"backgrounded\W+%s" % re.escape(s["id"]), out) is not None, out.strip()
+
+
+def move(ident, to, prompt=None):
+    """Move one background session to another login: same chat, same id, no copy. Returns (ok, message).
+    A session keeps its saved login when resumed, so it is stopped, taken off the list (`claude rm` keeps the
+    conversation but deletes the temp folder, so that is set aside) and resumed on the other login."""
+    me_dir = os.path.join(JOBS, ident)
+    calm = []
+
+    def quiet():   # idle twice in a row, so a prompt typed meanwhile is not cut off
+        s = next((x for x in sessions() if x["id"] == ident), None)
+        calm.append(bool(s) and idle(s, job(ident)))
+        return calm[-2:] == [True, True]
+
+    if not wait_until(quiet, 900):
+        return False, "still busy after 15 minutes (a running reply or background task); nothing changed"
+    s = next(x for x in sessions() if x["id"] == ident)
+    st, back = job(ident), job_account(job(ident))
+    bad = why_not(s, st)
+    if bad:
+        return False, "cannot move: " + bad
+    if back == to:
+        return True, "already on " + label_of(to)
+    if s.get("pid"):
+        cli(["stop", ident])
+        if not wait_until(lambda: not any(x["id"] == ident and x.get("pid") for x in sessions()), 30, 1):
+            return False, "could not stop it; nothing changed"
+    hold = os.path.join(STATE, "moving-" + ident)
+    os.makedirs(hold, mode=0o700)   # fails if an earlier move was cut off: never overwrite what it set aside
+    logs = ("state.json", "timeline.jsonl")   # rebuilt by Claude Code; a copy stays in `hold` until the move worked
+    for f in os.listdir(me_dir):
+        if f in logs:
+            shutil.copy2(os.path.join(me_dir, f), hold)
+        else:
+            os.rename(os.path.join(me_dir, f), os.path.join(hold, f))
+    cli(["rm", ident])
+    removed = not os.path.exists(os.path.join(me_dir, "state.json"))
+    os.makedirs(me_dir, mode=0o700, exist_ok=True)
+    for f in os.listdir(hold):   # back before the session starts: the chat refers to these files by full path
+        if f not in logs:
+            if os.path.isdir(os.path.join(me_dir, f)):
+                os.rmdir(os.path.join(me_dir, f))
+            os.rename(os.path.join(hold, f), os.path.join(me_dir, f))
+    if not removed:
+        cli(["--bg", "--resume", s["sessionId"]], cwd=s["cwd"])   # no flags: wakes it as it was
+        shutil.rmtree(hold)
+        return False, "Claude Code refused to release it; it stays on %s" % label_of(back)
+    ok, out = start(to, s, st, prompt)
+    if ok:
+        shutil.rmtree(hold)
+        return True, "moved to %s" % label_of(to)
+    ok, _ = start(back, s, st)
+    if ok:
+        shutil.rmtree(hold)
+        return False, "could not start on %s, put back on %s: %s" % (label_of(to), label_of(back), out[-200:])
+    return False, "could not start again: %s. The chat is safe: claude --resume %s" % (out[-200:], s["sessionId"])
+
+
+def moved_notice(ident, ok, msg, name):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(os.path.join(STATE, "moves.log"), "a") as f:
+        f.write("%s %s %s %s\n" % (time.strftime("%F %T"), ident, "ok" if ok else "FAILED", msg))
+    if sys.platform == "darwin":
+        subprocess.run(["osascript", "-e", "on run a\ndisplay notification (item 1 of a) with title (item 2 of a)\nend run",
+                        "%s. %s" % (msg, "Open the chat again." if ok else ""), "Claude: %s" % (name or ident)],
+                       capture_output=True)
+
+
 def switch(argv):
-    new, other_session = "--new" in argv, "--session" in argv
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if other_session:   # switch another session (run from that session's folder)
-        i = argv.index("--session")
+    def opt(flag):
+        if flag not in argv:
+            return None
+        i = argv.index(flag)
         if i + 1 >= len(argv):
-            sys.exit("--session needs a session id")
-        session = argv.pop(i + 1)
+            sys.exit("%s needs a value" % flag)
         argv.pop(i)
-        if not re.match(r"^[0-9a-f-]{8,36}$", session):
-            sys.exit("not a session id: %r" % session)
-    target = next((a for a in argv if not a.startswith("--")), "other")
-    me, now = active(os.environ), time.time()
-    to = pick(target, me, now)
-    label = dict((n, l) for n, l, _ in ACCOUNTS)[to]
-    if to == me and not other_session:
-        return print("Already on %s (%s). Nothing to do." % (to, label))
-    cmd = switch_command(to, os.getcwd(), session, new)
-    what = "a new chat" if new else "a copy of this chat (the whole chat is sent to that account)"
-    background = ("--bg" in argv or os.environ.get("CLAUDE_JOB_DIR")) and session and not new and "--print" not in argv
-    if background:   # background session: no terminal to open, so start the fork in the background
-        short = start_background(switch_args(to, session, new), os.getcwd())
-        if short:
-            print("Started %s (%s) as background session %s with %s.\nOpen it with: claude attach %s"
-                  "\nThis session is unchanged; stop it with: claude stop <this session id>" % (to, label, short, what, short))
-            return print(status(now))
-    script = applescript(os.environ.get("TERM_PROGRAM", ""), cmd) if "--print" not in argv and not background else None
-    if script and subprocess.run(["osascript", "-e", script], capture_output=True).returncode == 0:
-        print("Opened %s (%s) in a new terminal window with %s.\nThis session is unchanged; close it with /exit." % (to, label, what))
-    else:
-        print("Run this in a terminal to open %s (%s) with %s:\n  %s" % (to, label, what, cmd))
-    print(status(now))
+        return argv.pop(i)
+
+    ref, prompt = opt("--session"), opt("--then")
+    extra = [a for a in argv if a.startswith("-") and a != "--new"]
+    words = [a for a in argv if not a.startswith("-")]
+    if extra or len(words) > 1:
+        sys.exit("unknown option %r. Use: switch [work|personal|other|best] [--new] [--session ID] [--then PROMPT]"
+                 % (extra or words[1:])[0])
+    now, env = time.time(), os.environ
+    if "--new" in argv:
+        to = pick(words[0] if words else "other", active(env), now)
+        return print("New chat on %s: in a normal terminal (no !), run\n  cd %s && %s" % (label_of(to), shlex.quote(os.getcwd()), to))
+    mine = os.path.basename(env["CLAUDE_JOB_DIR"].rstrip("/")) if env.get("CLAUDE_JOB_DIR") else None
+    if not ref and not mine:   # chat running directly in a terminal, or no chat at all
+        to, sid = pick(words[0] if words else "other", active(env), now), env.get("CLAUDE_CODE_SESSION_ID")
+        if not sid:
+            return print("Not inside a chat. Start one on %s with: %s" % (label_of(to), to))
+        if to == active(env):
+            return print("This chat is already on %s. Nothing to do." % label_of(to))
+        return print("To move this chat to %s (same chat, no copy):\n  1. Type /exit\n  2. Run: %s --resume %s"
+                     % (label_of(to), to, sid))
+    everything = sessions()
+    s = find(ref or mine, everything)
+    st = job(s["id"])
+    frm = job_account(st)
+    to = pick(words[0] if words else "other", frm, now)
+    if frm == to:
+        return print("%s is already on %s. Nothing to do." % ("This chat" if s["id"] == mine else s.get("name"), label_of(to)))
+    bad = why_not(s, st)
+    if bad:
+        sys.exit("Not moved: %s.\nStart a new chat on %s instead: claude-accounts switch %s --new" % (bad, label_of(to), to))
+    if s["id"] != mine and not idle(s, st):
+        sys.exit("Not moved: %r is busy. Try again when it is idle." % s.get("name"))
+    if s["id"] != mine:
+        ok, msg = move(s["id"], to, prompt)
+        print("%s: %s (ID %s)." % (s.get("name"), msg, s["id"]))
+        return 0 if ok else 1
+    # A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends.
+    subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "move", s["id"], to] + ([prompt] if prompt else []),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd=HOME, env=clean_env())
+    print("Moving this chat from %s to %s when this reply ends. Same chat, same name, same ID (%s); no copy.\n"
+          "It closes for a few seconds. Then open it again from the session list,\n"
+          "or in a normal terminal (no !): claude attach %s" % (label_of(frm), label_of(to), s["id"], s["id"]))
+
+
+def listing():
+    rows = [(label_of(job_account(job(s["id"]))), s["id"], s.get("name") or "") for s in sessions()]
+    return "\n".join("%-8s  %s  %s" % r for r in sorted(rows)) or "no background sessions"
 
 
 def status(now):
@@ -402,6 +589,9 @@ def doctor():
     for name, _, _ in ACCOUNTS[1:]:
         p = shutil.which(name)
         say("OK" if p and os.path.realpath(p).startswith(REPO) else "WARN", "%s on PATH: %s" % (name, p))
+    for d in sorted(os.listdir(STATE)) if os.path.isdir(STATE) else []:
+        if d.startswith("moving-"):
+            say("FAIL", "a move was cut off; its files are in %s" % os.path.join(STATE, d))
     print("Use the status line for usage. Built-in /usage shares one cache across both accounts.")
     return 1 if bad else 0
 
@@ -421,25 +611,21 @@ def ours(cmd):
     return "claude_accounts.py" in cmd or "statusline-accounts.py" in cmd
 
 
-def set_statusline(value, force=False):
+def edit_settings(change):
+    """Apply change(dict) to ~/.claude/settings.json: backed up once, written in one step."""
     try:
         with open(SETTINGS) as f:
             d = json.load(f)
     except FileNotFoundError:   # new device: Claude Code has not written settings yet
         d = {}
     except ValueError as e:
-        sys.exit("cannot read %s (%s): fix it, then run install again" % (SETTINGS, e))
+        sys.exit("cannot read %s (%s): fix it, then try again" % (SETTINGS, e))
     if not isinstance(d, dict):
-        sys.exit("%s is not a JSON object: fix it, then run install again" % SETTINGS)
-    cur = (d.get("statusLine") or {}).get("command", "")
-    if cur and not ours(cur) and not force:
-        sys.exit("refusing to replace your status line %r (use --force)" % cur)
-    if value is None:
-        if not ours(cur):
-            return
-        d.pop("statusLine", None)
-    else:
-        d["statusLine"] = value
+        sys.exit("%s is not a JSON object: fix it, then try again" % SETTINGS)
+    before = json.dumps(d)
+    change(d)
+    if json.dumps(d) == before:
+        return
     if os.path.exists(SETTINGS) and not os.path.exists(SETTINGS + ".bak-claude-accounts"):
         shutil.copy2(SETTINGS, SETTINGS + ".bak-claude-accounts")
     os.makedirs(os.path.dirname(SETTINGS), mode=0o700, exist_ok=True)
@@ -448,6 +634,23 @@ def set_statusline(value, force=False):
         f.write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
     os.chmod(tmp, os.stat(SETTINGS).st_mode & 0o777 if os.path.exists(SETTINGS) else 0o644)
     os.replace(tmp, SETTINGS)
+
+
+def set_statusline(value, force=False):
+    def change(d):
+        cur = (d.get("statusLine") or {}).get("command", "")
+        if value is None:
+            if ours(cur):
+                d.pop("statusLine")
+        elif cur and not ours(cur) and not force:
+            sys.exit("refusing to replace your status line %r (use --force)" % cur)
+        else:
+            d["statusLine"] = value
+    edit_settings(change)
+
+
+def own_command(args=""):
+    return ("%s -I %s %s" % (status_python(), shlex.quote(os.path.join(REPO, "claude_accounts.py")), args)).strip()
 
 
 def status_python():
@@ -463,9 +666,7 @@ def status_python():
 
 def install(force=False):
     # Settings first: it is the step that refuses most often, so a refusal leaves nothing half done.
-    py = status_python()
-    set_statusline({"type": "command", "command": "%s -I %s" % (py, shlex.quote(os.path.join(REPO, "claude_accounts.py"))),
-                    "refreshInterval": REFRESH}, force)
+    set_statusline({"type": "command", "command": own_command(), "refreshInterval": REFRESH}, force)
     for _, _, folder in ACCOUNTS:
         if folder:
             os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -473,7 +674,8 @@ def install(force=False):
     for name in [a[0] for a in ACCOUNTS[1:]] + ["claude-accounts"]:
         link(os.path.join(REPO, "bin", name), os.path.join(BIN, name))
     os.makedirs(SKILLS, exist_ok=True)
-    link(os.path.join(REPO, "skills", "switch-account"), os.path.join(SKILLS, "switch-account"))
+    for name in os.listdir(os.path.join(REPO, "skills")):
+        link(os.path.join(REPO, "skills", name), os.path.join(SKILLS, name))
     old = os.path.join(HOME, ".claude", "statusline-accounts.py")   # earlier one-file version
     if os.path.isfile(old) and "Claude Code status line: usage bars" in open(old).read():
         os.unlink(old)
@@ -485,14 +687,18 @@ def install(force=False):
 
 
 def uninstall():
+    if any(d.startswith("moving-") for d in (os.listdir(STATE) if os.path.isdir(STATE) else [])):
+        sys.exit("a move was cut off and its files are still in %s: keep or remove them first" % STATE)
     for name in [a[0] for a in ACCOUNTS[1:]] + ["claude-accounts"]:
         p = os.path.join(BIN, name)
         if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
             os.unlink(p)
-    p = os.path.join(SKILLS, "switch-account")
-    if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
-        os.unlink(p)
+    for name in os.listdir(os.path.join(REPO, "skills")):
+        p = os.path.join(SKILLS, name)
+        if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
+            os.unlink(p)
     set_statusline(None)
+    main(["", "memory", "off"])
     shutil.rmtree(STATE, ignore_errors=True)
     print("Removed commands and status line. Logins kept: second login is Keychain item %r."
           % keychain_service(ACCOUNTS[1][2]))
@@ -504,6 +710,20 @@ def main(argv):
         return probe(argv[2], argv[3])
     if cmd == "switch":
         return switch(argv[2:])
+    if cmd == "memory":
+        sys.path.insert(0, REPO)   # -I leaves the script's own folder out
+        sys.modules.setdefault("claude_accounts", sys.modules[__name__])
+        import claude_memory
+        return claude_memory.main(argv[2:])
+    if cmd == "list":
+        return print(listing())
+    if cmd == "move":   # internal: started by switch
+        name = job(argv[2]).get("name")
+        try:
+            ok, msg = move(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
+        except Exception as e:
+            ok, msg = False, "move failed: %s" % e
+        return moved_notice(argv[2], ok, msg, name)
     if cmd == "status":
         return print(status(time.time()))
     if cmd == "doctor":

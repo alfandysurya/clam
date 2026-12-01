@@ -31,29 +31,52 @@ Install refuses to replace a status line or a `claude2` file that it did not mak
 
 ## Switch account
 
-Exit Claude (`/exit` or `Ctrl+C` twice), then run `claude` or `claude2` in the terminal. Add `-c` to continue the
-last chat in this folder on the other account. That sends the whole chat to the other account.
-Two terminal tabs can run both accounts at once.
+Every chat keeps the login it started with. Switching **moves** the chat to the other login: same chat, same name,
+same ID. There is never a copy.
 
-## Switch by prompt (skill)
+| Say in a chat | Or run | Does |
+|---|---|---|
+| "switch to work" / "switch to personal" | `claude-accounts switch work` | moves this chat when the reply ends |
+| "switch to work and push the docs" | `... switch work --then "push the docs"` | moves it, then carries on with the request |
+| "switch to the account with more usage" | `... switch best` | picks the login with the most room left |
+| "move the Report chat to work" | `... switch work --session Report` | moves another background chat (ID or name) |
+| "which account am I on?" | `claude-accounts status` | `▶` marks this chat's login |
+| "which chats are on work?" | `claude-accounts list` | login of every background chat |
+| "new chat on work" | `claude2` | fresh chat |
 
-Install also adds the `switch-account` skill (shared by both accounts). In any Claude session say:
+- **Background chats** (session list): the chat closes for a few seconds, then open the same row again. A
+  notification says when it is ready. `claude attach <ID>` needs a normal terminal; `!` inside a chat cannot do it.
+- **Chats in a terminal**: type `/exit`, then run the one command it prints.
+- Moving a chat sends the whole chat to the other account.
+- Not moved, with the reason: a chat that is busy, has a background task running, or owns a git worktree.
 
-| Say | Does |
+How: a resumed background chat always keeps its saved login, so the chat is stopped, taken off the list
+(`claude rm`, which keeps the conversation), and resumed under the same ID on the other login. `claude rm` deletes
+the chat's temp folder, so that is set aside first and put back. If the new login fails to start, the chat is put
+back on its old one. Results are in `~/.claude/account-usage/moves.log`.
+
+## Chat memory
+
+Finds what happened in past chats, and can give new chats a short index of recent ones. Off until you turn it on.
+
+| Say | Or run |
 |---|---|
-| "switch to work" / "switch to personal" / "switch account" | opens the other account in a new terminal window, same folder, on a copy of this chat |
-| "switch to work, new chat" | same, but a fresh chat |
-| "switch to the account with more usage" | picks the account with the most room in its 5h and 7d windows |
-| "which account am I on?" | shows `claude-accounts status` |
+| "what did we decide about the voucher rules?" | `claude-accounts memory search voucher rules`, then `memory show <ID>` |
+| "turn memory on" | `claude-accounts memory on`: new chats start with notes on the last 5 chats of the project |
+| "share this project between accounts" | `claude-accounts memory share` |
+| "forget that chat" | `claude-accounts memory forget <ID>` |
 
-A running session cannot change its login, so switching always starts a new session; the old one stays until you
-`/exit` it. Inside a background session the copy starts as a background session on the other account
-(`claude attach <id>` opens it).
+- Uses the chats Claude Code already saves and its own compaction summaries, in a local search index. No second model,
+  no background service, no network, no login token. Notes add up to about 650 tokens to a new chat.
+- **An account sees only chats it has run**, in the same project. A moved chat is seen by both. `share` opens one
+  project to both accounts. A chat whose login is unknown is seen by neither.
+- Indexed: your prompts, Claude's replies, names of edited files. Never: tool output, commands, file contents, thinking.
+  `<private>...</private>` is left out and secret-looking text is masked (best effort, not a guarantee).
+- Deleting a saved chat removes it from memory. The index is one `600` file, unencrypted like the chats themselves.
+- The account rule is a filter in this tool, not a lock: any program run by you can read the saved chats.
 
-A session that started on the wrong account (for example work connectors show "not connected") can be moved from
-its folder: `claude-accounts switch work --session <session id> --bg`. Moving a chat sends the whole chat to the other account. Terminal and iTerm open automatically
-(macOS asks once for permission); other terminals, the desktop app and background sessions get the command to paste.
-Same thing by hand: `claude-accounts switch work|personal|other|best [--new] [--print]`.
+Idea from [claude-mem](https://github.com/thedotmack/claude-mem) (Apache-2.0); written from scratch, no code copied.
+claude-mem has more: AI-written notes, meaning-based search, a viewer, other agents, cloud sync.
 
 ## Usage status line
 
@@ -79,8 +102,10 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 ## Edge cases handled
 
 - Idle sessions resend old numbers on every rerun: freshness comes from the session transcript's last change,
-  and numbers inside one window never go down, so an old session cannot roll them back.
-- A new window replaces the old one; a session that started before the reset cannot bring old numbers back.
+  and numbers inside one window never go down.
+- A just-moved background chat briefly reports its old login's limits. A window cannot change before it resets, so
+  a different one is rejected, and so is one that belongs to the other account. The probe is authoritative and
+  runs at least hourly.
 - Concurrent sessions: atomic writes; one probe per account at a time (lock, stale after 2 min).
 - Probe failure, logout or 429: old numbers are kept and marked with their age; next try in 1 hour.
 - Bad or missing input, corrupt cache file, unknown login folder: the line still renders.
@@ -91,7 +116,7 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - `CLAUDE_SECURESTORAGE_CONFIG_DIR` is undocumented. After a Claude Code update, run `claude-accounts doctor`:
   it fails if both commands use the same login.
 - Works only for sessions started from a terminal. The Claude desktop app uses its own login.
-- Shared history: `claude2 -c` or `--resume` on a personal chat sends it to the work account, and the reverse.
+- Shared history: resuming a personal chat with `claude2` sends it to the work account, and the reverse.
 - `/logout` in either account can clear the shared account record. Use `claude auth login` / `claude2 auth login`
   when a login expires.
 - Usage from claude.ai web shows up within 15 min, or at the next reply in that account.
@@ -100,6 +125,7 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 
 ```sh
 python3 -I test_claude_accounts.py -v
+python3 -I test_claude_memory.py -v
 ```
 
 A third account: add a row to `ACCOUNTS` in `claude_accounts.py` and a wrapper in `bin/`.
