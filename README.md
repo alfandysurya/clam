@@ -117,11 +117,15 @@ same ID. There is never a copy.
   notification says when it is ready. `claude attach <ID>` needs a normal terminal; `!` inside a chat cannot do it.
 - **Chats in a terminal**: type `/exit`, then run the one command it prints.
 - Moving a chat sends the whole chat to the other account.
-- Not moved, with the reason: a chat that is busy, has a background task running, or owns a git worktree.
+- A chat in a git worktree moves with its worktree: files, branch and uncommitted changes stay.
+- A chat that was cleared with `/clear` gets a new ID when it moves. Its name, its conversation and the paths of its
+  temp files stay.
+- Not moved, with the reason: a chat that is busy or has a background task running.
 
 How: a resumed background chat always keeps its saved login, so the chat is stopped, taken off the list
 (`claude rm`, which keeps the conversation), and resumed under the same ID on the other login. `claude rm` deletes
-the chat's temp folder, so that is set aside first and put back. If the new login fails to start, the chat is put
+the chat's temp folder, so that is set aside first and put back. It can also delete the chat's git worktree, so the
+worktree is taken out of the saved state first; the resumed chat claims it again. If the new login fails to start, the chat is put
 back on its old one. Results are in `~/.claude/account-usage/moves.log`.
 
 ## Chat memory

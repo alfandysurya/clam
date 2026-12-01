@@ -8,6 +8,8 @@ allowed-tools: Bash(claude-accounts:*)
 
 Each chat keeps the login it started with. Connectors and usage limits come from that login.
 `switch` MOVES the chat to the other login: same chat, same name, same ID. There is never a copy.
+Only a chat that was cleared with `/clear` gets a new ID; the output says so. Chats in a git worktree can be moved:
+an older "Not moved: it owns a git worktree" in this chat is out of date, so run the command again.
 
 | User wants | Run |
 |---|---|

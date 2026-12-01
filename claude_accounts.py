@@ -40,6 +40,7 @@ SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 BIN = os.path.join(HOME, ".local", "bin")
 SKILLS = os.path.join(HOME, ".claude", "skills")
 JOBS = os.path.join(HOME, ".claude", "jobs")
+PROJECTS = os.path.join(HOME, ".claude", "projects")
 REPO = os.path.dirname(os.path.realpath(__file__))
 WINDOWS = (("5h", "five_hour"), ("7d", "seven_day"))
 PROBE_EVERY = 15 * 60   # usage endpoint is rate limited per login; 429 after ~7 calls in 15 min
@@ -370,11 +371,39 @@ def why_not(s, st):
         return "its saved state could not be read"
     if job_account(st) is None:
         return "it uses a login that is not in claude_accounts.py"
-    if st.get("worktreePath"):
-        return "it owns a git worktree, which moving could delete"
-    if not s.get("sessionId") or not os.path.isdir(s.get("cwd") or ""):
+    if not s.get("sessionId") or not os.path.isdir(folder_of(s, st) or ""):
         return "its folder no longer exists"
+    if new_id(s) != s["id"] and job(new_id(s)):
+        return "another chat already has the ID %s" % new_id(s)
     return None
+
+
+def new_id(s):
+    """ID after a move: the start of the conversation's ID. Differs from the old ID after /clear."""
+    return s["sessionId"][:8]
+
+
+def folder_of(s, st):
+    """Folder the conversation is saved under. A chat in a git worktree is listed under its project once stopped."""
+    for d in (st.get("worktreePath"), s.get("cwd")):
+        if d and os.path.isfile(os.path.join(PROJECTS, re.sub(r"[^A-Za-z0-9]", "-", d), s["sessionId"] + ".jsonl")):
+            return d
+    return s.get("cwd")
+
+
+def release_worktree(path):
+    """Take the git worktree out of a stopped chat's saved state, so `claude rm` cannot delete it. The resumed
+    conversation claims it again. Returns False if the saved state still names one."""
+    try:
+        with open(path) as f:
+            st = {k: v for k, v in json.load(f).items() if not k.startswith("worktree")}
+        with os.fdopen(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(st, f)
+        os.replace(path + ".new", path)
+        with open(path) as f:
+            return "worktreePath" not in json.load(f)
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def idle(s, st):
@@ -392,14 +421,14 @@ def wait_until(test, seconds, step=2):
 
 
 def start(to, s, st, prompt=None):
-    """Resume the session on account `to`. True if it came back under the same id."""
+    """Resume the session on account `to`. True if it came back under the expected id."""
     folder = dict((n, f) for n, _, f in ACCOUNTS)[to]
     extra = {VAR: folder} if folder else {}
     if st.get("bgIsolation"):
         extra["CLAUDE_BG_ISOLATION"] = st["bgIsolation"]
     args = ["--bg", "--resume", s["sessionId"]] + options(st, s.get("name")) + (["--", prompt] if prompt else [])
-    code, out = cli(args, cwd=s["cwd"], extra=extra)
-    return re.search(r"backgrounded\W+%s" % re.escape(s["id"]), out) is not None, out.strip()
+    code, out = cli(args, cwd=folder_of(s, st), extra=extra)
+    return re.search(r"backgrounded\W+%s" % re.escape(new_id(s)), out) is not None, out.strip()
 
 
 def move(ident, to, prompt=None):
@@ -435,22 +464,30 @@ def move(ident, to, prompt=None):
             shutil.copy2(os.path.join(me_dir, f), hold)
         else:
             os.rename(os.path.join(me_dir, f), os.path.join(hold, f))
-    cli(["rm", ident])
-    removed = not os.path.exists(os.path.join(me_dir, "state.json"))
+    state_file = os.path.join(me_dir, "state.json")
+    if not st.get("worktreePath") or release_worktree(state_file):
+        cli(["rm", ident])
+    removed = not os.path.exists(state_file)
+    if not removed:
+        shutil.copy2(os.path.join(hold, "state.json"), state_file)   # with its worktree
+    home = os.path.join(JOBS, new_id(s)) if removed else me_dir
     os.makedirs(me_dir, mode=0o700, exist_ok=True)
+    os.makedirs(home, mode=0o700, exist_ok=True)
     for f in os.listdir(hold):   # back before the session starts: the chat refers to these files by full path
         if f not in logs:
-            if os.path.isdir(os.path.join(me_dir, f)):
-                os.rmdir(os.path.join(me_dir, f))
-            os.rename(os.path.join(hold, f), os.path.join(me_dir, f))
+            if os.path.isdir(os.path.join(home, f)):
+                os.rmdir(os.path.join(home, f))
+            os.rename(os.path.join(hold, f), os.path.join(home, f))
+            if home != me_dir:   # new ID: the old paths must keep working
+                os.symlink(os.path.join(home, f), os.path.join(me_dir, f))
     if not removed:
-        cli(["--bg", "--resume", s["sessionId"]], cwd=s["cwd"])   # no flags: wakes it as it was
+        cli(["--bg", "--resume", s["sessionId"]], cwd=folder_of(s, st))   # no flags: wakes it as it was
         shutil.rmtree(hold)
         return False, "Claude Code refused to release it; it stays on %s" % label_of(back)
     ok, out = start(to, s, st, prompt)
     if ok:
         shutil.rmtree(hold)
-        return True, "moved to %s" % label_of(to)
+        return True, "moved to %s" % label_of(to) + ("" if new_id(s) == ident else ", new ID " + new_id(s))
     ok, _ = start(back, s, st)
     if ok:
         shutil.rmtree(hold)
@@ -511,15 +548,16 @@ def switch(argv):
         sys.exit("Not moved: %r is busy. Try again when it is idle." % s.get("name"))
     if s["id"] != mine:
         ok, msg = move(s["id"], to, prompt)
-        print("%s: %s (ID %s)." % (s.get("name"), msg, s["id"]))
+        print("%s: %s%s." % (s.get("name"), msg, "" if "new ID" in msg else " (ID %s)" % s["id"]))
         return 0 if ok else 1
     # A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends.
     subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "move", s["id"], to] + ([prompt] if prompt else []),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=HOME, env=clean_env())
-    print("Moving this chat from %s to %s when this reply ends. Same chat, same name, same ID (%s); no copy.\n"
+    print("Moving this chat from %s to %s when this reply ends. Same chat, same name, %s; no copy.\n"
           "It closes for a few seconds. Then open it again from the session list,\n"
-          "or in a normal terminal (no !): claude attach %s" % (label_of(frm), label_of(to), s["id"], s["id"]))
+          "or in a normal terminal (no !): claude attach %s" % (label_of(frm), label_of(to), "same ID (%s)" % s["id"] if new_id(s) == s["id"] else
+             "new ID %s (this chat was cleared once)" % new_id(s), new_id(s)))
 
 
 def listing():

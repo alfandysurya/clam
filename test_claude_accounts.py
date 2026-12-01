@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -286,6 +287,8 @@ elif a[0] == "stop":
         if s["id"] == a[1] and d["mode"] != "nostop": s["pid"] = None; s["status"] = None
     save()
 elif a[0] == "rm" and d["mode"] != "norm":
+    st = json.load(open(os.path.join(root, "jobs", a[1], "state.json")))
+    if st.get("worktreePath"): shutil.rmtree(st["worktreePath"])
     d["list"] = [s for s in d["list"] if s["id"] != a[1]]; save()
     shutil.rmtree(os.path.join(root, "jobs", a[1]))
 elif a[0] == "--bg":
@@ -313,7 +316,8 @@ class Move(Base):
         write(os.path.join(self.root, "bin", "claude"), FAKE)
         os.chmod(os.path.join(self.root, "bin", "claude"), 0o755)
         write(os.path.join(self.root, "jobs", self.ID, "tmp", "keep"), "data")
-        for target, name, val in ((ca, "JOBS", os.path.join(self.root, "jobs")), (ca.time, "sleep", lambda s: None)):
+        for target, name, val in ((ca, "JOBS", os.path.join(self.root, "jobs")),
+                                  (ca, "PROJECTS", os.path.join(self.root, "projects")), (ca.time, "sleep", lambda s: None)):
             self.addCleanup(setattr, target, name, getattr(target, name))
             setattr(target, name, val)
         for k, v in {"HOME": self.root, "PATH": os.path.join(self.root, "bin") + ":/usr/bin:/bin", "CLAUDE_JOB_DIR": None,
@@ -393,7 +397,7 @@ class Move(Base):
             self.unharmed()
 
     def test_refusals_run_nothing(self):
-        for kw, why in (({"worktreePath": "/w"}, "worktree"), ({"providerEnv": {ca.VAR: "/elsewhere"}}, "not in claude_accounts"),
+        for kw, why in (({"providerEnv": {ca.VAR: "/elsewhere"}}, "not in claude_accounts"),
                         ({"status": "busy"}, "busy"), ({"inFlight": {"tasks": 1}}, "busy")):
             self.setup(**kw)
             with self.assertRaises(SystemExit) as e:
@@ -405,6 +409,68 @@ class Move(Base):
             with self.assertRaises(SystemExit):
                 self.run_switch(*bad)
             self.assertEqual(self.calls(), [])
+
+    def worktree(self, **kw):
+        wt = os.path.join(self.root, "wt")
+        os.makedirs(wt, exist_ok=True)
+        write(os.path.join(wt, "work"), "uncommitted")
+        self.setup(worktreePath=wt, worktreeBranch="b", **kw)
+        d = os.path.join(self.root, "projects", re.sub(r"[^A-Za-z0-9]", "-", wt))
+        os.makedirs(d, exist_ok=True)
+        write(os.path.join(d, self.SID + ".jsonl"), "")
+        return wt
+
+    def test_worktree_survives(self):
+        wt = self.worktree()
+        s = ca.sessions()[0]
+        self.assertEqual(ca.folder_of(s, ca.job(self.ID)), wt)       # resumed where the conversation is saved
+        self.assertEqual(ca.folder_of(s, {"worktreePath": "/gone"}), self.root)
+        self.assertEqual(ca.move(self.ID, "claude2"), (True, "moved to work"))
+        self.assertTrue(os.path.isfile(os.path.join(wt, "work")))
+        self.unharmed()
+
+    def test_worktree_kept_when_not_released(self):
+        wt = self.worktree(mode="norm")
+        self.assertFalse(ca.move(self.ID, "claude2")[0])
+        self.assertEqual(ca.job(self.ID)["worktreePath"], wt)        # saved state is as before
+        self.worktree()
+        old, ca.release_worktree = ca.release_worktree, lambda p: False
+        self.addCleanup(setattr, ca, "release_worktree", old)
+        self.assertFalse(ca.move(self.ID, "claude2")[0])
+        self.assertNotIn("rm", [c[0][0] for c in self.calls()])      # never rm while the state names a worktree
+        self.assertTrue(os.path.isfile(os.path.join(wt, "work")))
+        self.unharmed()
+
+    def cleared(self, sid="bbbb2222-3333"):
+        with open(os.path.join(self.root, "db.json")) as f:
+            d = json.load(f)
+        d["list"][0]["sessionId"] = sid
+        write(os.path.join(self.root, "db.json"), json.dumps(d))
+
+    def test_cleared_chat_gets_new_id_and_old_paths_work(self):
+        self.cleared()
+        self.assertIn("moved to work, new ID bbbb2222", self.run_switch("work", "--session", self.ID))
+        self.assertEqual([s["id"] for s in ca.sessions()], ["bbbb2222"])
+        for i in (self.ID, "bbbb2222"):
+            self.assertTrue(os.path.isfile(os.path.join(self.root, "jobs", i, "tmp", "keep")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "jobs", self.ID, "state.json")))
+        self.assertEqual(ca.move("bbbb2222", "claude"), (True, "moved to personal"))
+        self.unharmed()                                              # the old path still works after a second move
+
+    def test_cleared_chat_in_a_worktree(self):
+        wt = self.worktree()
+        self.cleared()
+        self.assertEqual(ca.move(self.ID, "claude2"), (True, "moved to work, new ID bbbb2222"))
+        self.assertTrue(os.path.isfile(os.path.join(wt, "work")))
+
+    def test_cleared_chat_refused_when_id_is_taken(self):
+        self.cleared()
+        os.makedirs(os.path.join(self.root, "jobs", "bbbb2222"))
+        write(os.path.join(self.root, "jobs", "bbbb2222", "state.json"), '{"name": "other"}')
+        with self.assertRaises(SystemExit) as e:
+            self.run_switch("work", "--session", self.ID)
+        self.assertIn("already has the ID", str(e.exception))
+        self.assertEqual(self.calls(), [])
 
     def test_find(self):
         l = [{"id": "a1", "sessionId": "a1-x", "name": "Report"}, {"id": "b2", "sessionId": "b2-x", "name": "Report 2"},
