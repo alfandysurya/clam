@@ -1,5 +1,5 @@
 ---
-name: chat-memory
+name: clam-memory
 description: Find what happened in the user's past Claude Code chats on this Mac. Use for "what did we decide about X", "find the chat where", "did we already fix this", "continue from the other chat", "turn memory on/off", "share memory between accounts", "forget that chat".
 allowed-tools: Bash(clam memory search:*), Bash(clam memory show:*), Bash(clam memory recent:*), Bash(clam memory status:*), Bash(clam sync)
 ---

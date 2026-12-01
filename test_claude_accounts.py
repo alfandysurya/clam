@@ -533,7 +533,7 @@ class Move(Base):
             sh = f.read()
         self.assertIn('@set "%s=%s"' % (ca.VAR, W2), cmd)             # same login folder text in both launchers
         self.assertIn("%s='%s' exec claude" % (ca.VAR, W2), sh)
-        self.assertTrue(os.path.isfile(os.path.join(ca.SKILLS, "switch-account", "SKILL.md")))
+        self.assertTrue(os.path.isfile(os.path.join(ca.SKILLS, "clam", "SKILL.md")))
         write(os.path.join(ca.BIN, "clam.cmd"), "someone else's")
         with self.assertRaises(SystemExit):
             ca.windows_install()
@@ -550,6 +550,21 @@ class Move(Base):
         os.symlink("/somewhere/else", dst)
         with self.assertRaises(SystemExit):
             ca.link(os.path.join(ca.REPO, "bin", "claude2"), dst)
+
+    def test_old_skill_names_are_removed(self):
+        old, ca.SKILLS = ca.SKILLS, os.path.join(self.root, "skills")
+        self.addCleanup(setattr, ca, "SKILLS", old)
+        os.makedirs(ca.SKILLS)
+        os.symlink(os.path.join(ca.REPO, "skills", "switch-account"), os.path.join(ca.SKILLS, "switch-account"))
+        os.symlink(os.path.join(ca.REPO, "skills", "clam"), os.path.join(ca.SKILLS, "clam"))
+        os.makedirs(os.path.join(ca.SKILLS, "chat-memory"))                      # a Windows copy
+        write(os.path.join(ca.SKILLS, "chat-memory", "." + ca.MARK.replace(" ", "-")), "")
+        os.makedirs(os.path.join(ca.SKILLS, "mine"))                             # the user's own skill
+        os.symlink("/elsewhere/skill", os.path.join(ca.SKILLS, "theirs"))
+        ca.remove_skills(keep=["clam"])
+        self.assertEqual(sorted(os.listdir(ca.SKILLS)), ["clam", "mine", "theirs"])
+        ca.remove_skills(keep=())
+        self.assertEqual(sorted(os.listdir(ca.SKILLS)), ["mine", "theirs"])
 
     def test_logout_uses_that_accounts_login(self):
         out, old = io.StringIO(), sys.stdout

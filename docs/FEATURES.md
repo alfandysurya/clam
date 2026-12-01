@@ -186,7 +186,8 @@ tools, and `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` makes it wait for connectors. A Cla
 
 ## In a chat
 
-Two skills come with clam, so you can ask in plain words.
+Two skills come with clam, so you can ask in plain words: `clam` (accounts, usage, switching, connectors) and
+`clam-memory` (past chats and sync). Type `/clam` or `/clam-memory` to call one by name.
 
 | Say | Runs |
 |---|---|

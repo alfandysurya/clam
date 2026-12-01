@@ -882,6 +882,7 @@ def install(force=False):
             os.makedirs(folder, mode=0o700, exist_ok=True)
     os.makedirs(BIN, exist_ok=True)
     os.makedirs(SKILLS, exist_ok=True)
+    remove_skills(keep=os.listdir(os.path.join(REPO, "skills")))   # skills this repo no longer has, e.g. old names
     if os.name == "nt":
         windows_install()
     else:
@@ -984,6 +985,18 @@ def windows_install():
         open(os.path.join(dst, "." + MARK.replace(" ", "-")), "w").close()
 
 
+def remove_skills(keep):
+    """Remove the skills this repo put in ~/.claude/skills (links into it, or copies with its mark), except `keep`."""
+    for name in os.listdir(SKILLS) if os.path.isdir(SKILLS) else []:
+        p = os.path.join(SKILLS, name)
+        if name in keep:
+            continue
+        if os.path.islink(p) and os.path.realpath(p).startswith(os.path.join(REPO, "skills") + os.sep):
+            os.unlink(p)
+        elif os.path.isdir(p) and os.path.exists(os.path.join(p, "." + MARK.replace(" ", "-"))):
+            shutil.rmtree(p)
+
+
 def ours_file(path):
     if os.path.islink(path):
         return os.path.realpath(path).startswith(REPO)
@@ -1001,12 +1014,7 @@ def uninstall():
         for p in (os.path.join(BIN, name), os.path.join(BIN, name + ".cmd")):
             if os.path.lexists(p) and ours_file(p):
                 os.unlink(p)
-    for name in os.listdir(os.path.join(REPO, "skills")):
-        p = os.path.join(SKILLS, name)
-        if os.path.islink(p) and os.path.realpath(p).startswith(REPO):
-            os.unlink(p)
-        elif os.path.exists(os.path.join(p, "." + MARK.replace(" ", "-"))):
-            shutil.rmtree(p)
+    remove_skills(keep=())
     set_statusline(None)
     if os.path.exists(AGENT) or os.path.exists(APP):
         menubar(False)

@@ -1,7 +1,7 @@
 ---
-name: switch-account
+name: clam
 description: Move a chat between the user's Claude logins (personal = claude, work = claude2), show which login a chat uses and usage left, log in or out, and use a connector this chat does not have (Jira, Confluence, Calendar, Sheets, Notion...) through the login that has it. Use for "switch to work/personal", "which account am I on", "usage left", "which chats are on work", a request needing a missing or "not connected" claude.ai connector.
-allowed-tools: Bash(clam:*), Bash(claude-accounts:*)
+allowed-tools: Bash(clam:*)
 ---
 
 # Switch account
