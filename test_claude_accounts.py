@@ -370,6 +370,11 @@ elif a[0] == "rm" and d["mode"] != "norm":
     if st.get("worktreePath"): shutil.rmtree(st["worktreePath"])
     d["list"] = [s for s in d["list"] if s["id"] != a[1]]; save()
     shutil.rmtree(os.path.join(root, "jobs", a[1]))
+elif a[0] == "-p":   # /compact: the transcript gets a compact boundary
+    t = os.path.join(root, "projects", "".join(c if c.isalnum() else "-" for c in os.getcwd()), a[a.index("--resume") + 1] + ".jsonl")
+    if d["mode"] != "nocompact":
+        open(t, "a").write(json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": "2026-01-01T00:00:00.000Z",
+                                       "compactMetadata": {"postTokens": 16000}}) + "\n")
 elif a[0] == "--bg":
     sid = a[a.index("--resume") + 1]
     folder = os.environ.get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
@@ -445,6 +450,30 @@ class Move(Base):
         self.assertEqual(ca.move(self.ID, "claude2"), (True, "already on work"))
         self.assertEqual(ca.move(self.ID, "claude"), (True, "moved to personal"))
         self.assertIsNone(self.calls()[-1][1])
+
+    def chat(self, tokens, minutes_ago):
+        d = os.path.join(self.root, "projects", re.sub(r"[^A-Za-z0-9]", "-", self.root))
+        os.makedirs(d, exist_ok=True)
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - minutes_ago * 60))
+        write(os.path.join(d, self.SID + ".jsonl"), json.dumps({"type": "assistant", "timestamp": ts, "message": {
+            "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": tokens - 1002}}}) + "\n")
+
+    def test_long_chat_is_compacted_on_the_old_login_first(self):
+        self.chat(289000, 2)
+        self.assertEqual(ca.move(self.ID, "claude2"), (True, "moved to work, history of 289k tokens summarized first"))
+        c = self.calls()
+        self.assertEqual([x[0][0] for x in c], ["stop", "-p", "rm", "--bg"])
+        self.assertEqual(c[1][0][-1], "/compact")
+        self.assertIsNone(c[1][1])                                  # on the old login, where the cache is warm
+        self.unharmed()
+
+    def test_no_compaction_when_short_old_full_or_failed(self):
+        for tokens, ago, full, mode in ((90000, 2, False, "ok"), (289000, 90, False, "ok"),
+                                        (289000, 2, True, "ok"), (289000, 2, False, "nocompact")):
+            self.setup(mode=mode)
+            self.chat(tokens, ago)
+            self.assertEqual(ca.move(self.ID, "claude2", None, full), (True, "moved to work"))
+            self.assertEqual([x[0][0] for x in self.calls()], ["stop"] + (["-p"] if mode == "nocompact" else []) + ["rm", "--bg"])
 
     def test_failed_start_is_put_back(self):
         self.setup(mode="nowork")
@@ -569,6 +598,16 @@ class Move(Base):
         self.assertEqual(started[0][0][-4:], ["move", self.ID, "claude2", "push"])
         self.assertEqual(self.calls(), [])
         self.assertIn("already on personal", self.run_switch("personal"))
+        self.run_switch("work", "--full", "--then", "push")
+        self.assertEqual(started[1][0][-5:], ["move", self.ID, "claude2", "--full", "push"])
+        moved = []
+        self.addCleanup(setattr, ca, "move", ca.move)
+        ca.move = lambda *a: moved.append(a) or (True, "ok")
+        self.addCleanup(setattr, ca, "moved_notice", ca.moved_notice)
+        ca.moved_notice = lambda *a: None                           # no real notification
+        ca.main([""] + started[1][0][-5:])
+        ca.main(["", "move", self.ID, "claude2", "push"])
+        self.assertEqual(moved, [(self.ID, "claude2", "push", True), (self.ID, "claude2", "push", False)])
 
     def test_terminal_chat_gets_one_command(self):
         out = self.run_switch("work")

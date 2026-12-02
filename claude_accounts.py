@@ -10,7 +10,7 @@
   clam doctor                 check that the two logins are still separate
   clam status                 which account this session uses, usage of both
   clam list                   every background chat and the login it uses
-  clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+  clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new] [--full]
                               move this chat (or another) to the other login: same chat, same ID, no copy
   clam start                  new chat on the account with the most usage left, with Opus (claude options pass through)
   clam route [connector]      which account has which connector, and its tools (no tokens used)
@@ -34,6 +34,7 @@ Usage numbers:
   Built-in /usage is not used: it reads one cache in ~/.claude.json that both
   accounts share, so it can show one account's numbers for the other.
 """
+import calendar
 import hashlib
 import json
 import os
@@ -486,7 +487,51 @@ def start(to, s, st, prompt=None):
     return re.search(r"backgrounded\W+%s" % re.escape(new_id(s)), out) is not None, out.strip()
 
 
-def move(ident, to, prompt=None):
+COMPACT_FROM = 100000   # context tokens; about 50k of any chat is the system prompt and tools, which every move pays
+CACHE_WARM = 50 * 60    # ponytail: assumes Claude Code's 1-hour prompt cache; a chat idle longer moves whole
+
+
+def transcript(s, st):
+    return os.path.join(PROJECTS, re.sub(r"[^A-Za-z0-9]", "-", folder_of(s, st) or ""), s["sessionId"] + ".jsonl")
+
+
+def context(path, now):
+    """(tokens, seconds ago) of the chat's context at its last reply or compaction, from its transcript. (0, None)
+    if unknown."""
+    last = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if '"compact_boundary"' in line or ('"usage"' in line and '"assistant"' in line):
+                    last = line
+        r = json.loads(last)
+        if r.get("subtype") == "compact_boundary":
+            tokens = r["compactMetadata"]["postTokens"]
+        else:
+            u = r["message"]["usage"]
+            tokens = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        return int(tokens), now - calendar.timegm(time.strptime(r["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return 0, None
+
+
+def compact(s, st, account):
+    """Shorten a stopped chat to a summary on the login it is on, where its prompt cache is still warm. The other
+    login then caches the summary instead of the whole history. Returns a note for the move message, '' if not done."""
+    path = transcript(s, st)
+    before, ago = context(path, time.time())
+    if before < COMPACT_FROM or ago is None or ago > CACHE_WARM:
+        return ""
+    folder = dict((n, f) for n, _, f in ACCOUNTS)[account]
+    cli(["-p", "--resume", s["sessionId"], "--settings", '{"disableAllHooks":true}', "/compact"],
+        cwd=folder_of(s, st), extra={VAR: folder} if folder else {}, timeout=300)
+    after, _ = context(path, time.time())
+    if not 0 < after < before:   # failed, for example the old login is at its limit: move the whole history
+        return ""
+    return ", history of %dk tokens summarized first" % (before // 1000)
+
+
+def move(ident, to, prompt=None, full=False):
     """Move one background session to another login: same chat, same id, no copy. Returns (ok, message).
     A session keeps its saved login when resumed, so it is stopped, taken off the list (`claude rm` keeps the
     conversation but deletes the temp folder, so that is set aside) and resumed on the other login."""
@@ -511,6 +556,7 @@ def move(ident, to, prompt=None):
         cli(["stop", ident])
         if not wait_until(lambda: not any(x["id"] == ident and x.get("pid") for x in sessions()), 30, 1):
             return False, "could not stop it; nothing changed"
+    note = "" if full else compact(s, st, back)
     hold = os.path.join(STATE, "moving-" + ident)
     os.makedirs(hold, mode=0o700)   # fails if an earlier move was cut off: never overwrite what it set aside
     logs = ("state.json", "timeline.jsonl")   # rebuilt by Claude Code; a copy stays in `hold` until the move worked
@@ -545,7 +591,7 @@ def move(ident, to, prompt=None):
     ok, out = start(to, s, st, prompt)
     if ok:
         shutil.rmtree(hold)
-        return True, "moved to %s" % label_of(to) + ("" if new_id(s) == ident else ", new ID " + new_id(s))
+        return True, "moved to %s" % label_of(to) + ("" if new_id(s) == ident else ", new ID " + new_id(s)) + note
     ok, _ = start(back, s, st)
     if ok:
         shutil.rmtree(hold)
@@ -563,7 +609,7 @@ def moved_notice(ident, ok, msg, name):
                        capture_output=True)
 
 
-SWITCH_HELP = """clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]
+SWITCH_HELP = """clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new] [--full]
 
   work, personal    the login to move to (claude2 = work, claude = personal)
   other             the login this chat is not on (default)
@@ -571,9 +617,15 @@ SWITCH_HELP = """clam switch [work|personal|other|best] [--session ID-or-name] [
   --session X       move another background chat (ID or name) instead of this one
   --then PROMPT     after the move, the chat carries on with PROMPT
   --new             a new chat on that login instead of a move (PROMPT becomes its first message)
+  --full            keep the whole history; without it a long chat is summarized first (see below)
 
 Moving keeps the chat, its name and its history; there is never a copy. A chat in a git worktree keeps the
-worktree. A chat cleared with /clear gets a new ID."""
+worktree. A chat cleared with /clear gets a new ID.
+
+Each login has its own prompt cache, so the first reply after a move reads the whole history again on the new
+login: a long chat costs several percent of its 5-hour limit. To avoid that, a chat over %dk tokens whose last
+reply is under %d minutes old is first compacted (/compact) on the old login, where reading it is cheap. The
+full transcript stays on disk; `clam memory` still finds it.""" % (COMPACT_FROM // 1000, CACHE_WARM // 60)
 
 
 def switch(argv):
@@ -589,10 +641,10 @@ def switch(argv):
     if set(argv) & {"-h", "--help", "help"}:
         return print(SWITCH_HELP)
     ref, prompt = opt("--session"), opt("--then")
-    extra = [a for a in argv if a.startswith("-") and a != "--new"]
+    extra = [a for a in argv if a.startswith("-") and a not in ("--new", "--full")]
     words = [a for a in argv if not a.startswith("-")]
     if extra or len(words) > 1:
-        sys.exit("unknown option %r. Use: switch [work|personal|other|best] [--new] [--session ID] [--then PROMPT]"
+        sys.exit("unknown option %r. Use: switch [work|personal|other|best] [--new] [--full] [--session ID] [--then PROMPT]"
                  % (extra or words[1:])[0])
     now, env = time.time(), os.environ
     if "--new" in argv:
@@ -620,11 +672,12 @@ def switch(argv):
         sys.exit("Not moved: %s.\nStart a new chat on %s instead: clam switch %s --new" % (bad, label_of(to), to))
     if s["id"] != mine and not idle(s, st):
         sys.exit("Not moved: %r is busy. Try again when it is idle." % s.get("name"))
+    full = "--full" in argv
     if s["id"] != mine:
-        ok, msg = move(s["id"], to, prompt)
+        ok, msg = move(s["id"], to, prompt, full)
         print("%s: %s%s." % (s.get("name"), msg, "" if "new ID" in msg else " (ID %s)" % s["id"]))
         return 0 if ok else 1
-    queue_move(s["id"], to, prompt)
+    queue_move(s["id"], to, prompt, full)
     print("Moving this chat from %s to %s when this reply ends. Same chat, same name, %s; no copy.\n"
           "It closes for a few seconds. Then open it again from the session list,\n"
           "or in a normal terminal (no !): claude attach %s" % (label_of(frm), label_of(to), "same ID (%s)" % s["id"] if new_id(s) == s["id"] else
@@ -1037,9 +1090,10 @@ def uninstall():
           % keychain_service(ACCOUNTS[1][2]))
 
 
-def queue_move(ident, to, prompt=None):
+def queue_move(ident, to, prompt=None, full=False):
     """A chat cannot stop itself halfway through a reply: a separate process does it once the reply ends."""
-    subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.realpath(__file__), "move", ident, to] + ([prompt] if prompt else []),
+    subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.realpath(__file__), "move", ident, to]
+                     + (["--full"] if full else []) + ([prompt] if prompt else []),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=HOME, env=clean_env())
 
@@ -1095,7 +1149,10 @@ def main(argv):
     if cmd == "move":   # internal: started by switch
         name = job(argv[2]).get("name")
         try:
-            ok, msg = move(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
+            rest = argv[4:]
+            full = rest[:1] == ["--full"]
+            rest = rest[1:] if full else rest
+            ok, msg = move(argv[2], argv[3], rest[0] if rest else None, full)
         except Exception as e:
             ok, msg = False, "move failed: %s" % e
         return moved_notice(argv[2], ok, msg, name)

@@ -28,6 +28,8 @@ Rules:
 5. Relay "Already on", "Not moved", "To move this chat" as printed. Never work around with `--fork-session`.
    An older refusal in this chat ("owns a git worktree") is out of date: run `switch` again.
 6. A `/clear`ed chat gets a new ID when moved; the output says so.
+7. A long chat is summarized before it moves, to save the new account's limit. Add `--full` only when the user asks
+   to keep the whole history.
 
 ## Connector this chat does not have, or a big read
 

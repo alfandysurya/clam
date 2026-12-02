@@ -90,7 +90,7 @@ Hover over any button, bar, dot or picker for a tooltip saying what it does (bar
 
 ### Move a chat
 
-`clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new]`
+`clam switch [work|personal|other|best] [--session ID-or-name] [--then PROMPT] [--new] [--full]`
 
 | Option | Does |
 |---|---|
@@ -100,12 +100,16 @@ Hover over any button, bar, dot or picker for a tooltip saying what it does (bar
 | `--session X` | Move another background chat (ID or name) instead of this one. |
 | `--then "PROMPT"` | After the move, the chat carries on with PROMPT. |
 | `--new` | A new chat on that account instead of a move; prints the command to run (with PROMPT as first message). |
+| `--full` | Keep the whole history. Without it, a long chat is summarized first (below). |
 
 - Same chat, name and history; never a copy. Inside a chat, the move happens when the reply ends: the chat closes for
   a few seconds, then open it again from the session list.
 - A chat in a git worktree keeps its worktree, files and uncommitted changes.
 - A chat cleared with `/clear` gets a new ID; old paths to its temp files keep working.
 - Refused, with the reason: a busy chat, or one with a background task running.
+- A chat over 100k tokens whose last reply is under 50 minutes old is compacted (`/compact`) on the old account
+  before the move, where it is still cached. The new account then caches the summary, not the whole history. If
+  compaction fails (for example, the old account is at its limit), the chat moves whole. Automatic moves do the same.
 - A chat running directly in a terminal: type `/exit`, then run the command it prints.
 - Results are logged in `~/.claude/account-usage/moves.log`.
 

@@ -176,6 +176,12 @@ same ID. There is never a copy.
   notification says when it is ready. `claude attach <ID>` needs a normal terminal; `!` inside a chat cannot do it.
 - **Chats in a terminal**: type `/exit`, then run the one command it prints.
 - Moving a chat sends the whole chat to the other account.
+- **A long chat is summarized first.** Each login has its own prompt cache, so the first reply after a move reads the
+  whole chat again on the new login: a 289k-token chat cost about 6% of a 5-hour limit. When a chat is over 100k
+  tokens and its last reply is under 50 minutes old, clam runs `/compact` on the old login first, where the chat is
+  still cached and cheap to read. The new login then reads the summary plus the fixed part of every chat (system
+  prompt and tools, about 50k). Expected for that chat: about 1% instead of 6%. Add `--full` to keep the whole
+  history (`clam switch work --full`). The full transcript stays on disk, so `clam memory` still finds it.
 - A chat in a git worktree moves with its worktree: files, branch and uncommitted changes stay.
 - A chat that was cleared with `/clear` gets a new ID when it moves. Its name, its conversation and the paths of its
   temp files stay.
@@ -417,6 +423,9 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - `clam ask` runs without your chat's history: the plan must carry what it needs. Big or multi-step work on the other
   account is better done there (`clam switch`).
 - Automatic move was tested with stubs, not yet in a real chat.
+- Summarizing before a move was tested live on a small chat (49k tokens, 14 s). The saving on a long chat is
+  estimated from that run, not yet measured. The 50-minute rule assumes Claude Code's 1-hour prompt cache; an older
+  chat moves whole, because summarizing it would cost the old login a full read.
 
 ## Test
 
