@@ -90,6 +90,18 @@ class Merge(unittest.TestCase):
         self.assertEqual(self.one(w(5, 90000), w(6, 90000), [w(9, 90000)]), (w(6, 90000), False))   # same reset by chance
         self.assertEqual(self.one(None, w(50, 900)), (None, True))                      # already over
 
+    def test_other_logins_payload_rejected_when_5h_resets_match(self):
+        # Seen 2026-12-02: both 5h windows reset at 13:30; a just-moved chat reported personal's numbers on work.
+        T, now = 50000, 1000
+        personal = {"five_hour": w(62, T), "seven_day": w(37, 900000)}
+        work = {"five_hour": w(16, T + 0.3), "seven_day": w(75, 200000)}
+        out, rej = ca.merge_live(work, personal, [personal], now)
+        self.assertTrue(rej)
+        self.assertEqual(out, work)                                     # its 7d gives it away: all of it dropped
+        out, rej = ca.merge_live(work, {"five_hour": w(20, T), "seven_day": w(76, 200000)}, [personal], now)
+        self.assertFalse(rej)                                           # work's own payload still counts
+        self.assertEqual((out["five_hour"]["used_percentage"], out["seven_day"]["used_percentage"]), (20, 76))
+
     def test_bad_input(self):
         for bad in (None, 5, "x", {}, {"used_percentage": None, "resets_at": 1},
                     {"used_percentage": True, "resets_at": 1}, {"used_percentage": 1}):
@@ -600,6 +612,7 @@ class Move(Base):
         self.assertIn("already on personal", self.run_switch("personal"))
         self.run_switch("work", "--full", "--then", "push")
         self.assertEqual(started[1][0][-5:], ["move", self.ID, "claude2", "--full", "push"])
+        self.assertTrue(os.path.exists(os.path.join(ca.STATE, "pinned-" + self.ID)))   # auto-move leaves it alone
         moved = []
         self.addCleanup(setattr, ca, "move", ca.move)
         ca.move = lambda *a: moved.append(a) or (True, "ok")
@@ -924,6 +937,9 @@ class Route(Base):
         self.assertIsNone(self.r.hook(bg, 70, now, "7d"))                        # weekly only: 40% is under 70
         ca.save("claude", {"five_hour": w(10, now + 999), "seven_day": w(72, now + 9e5)})
         self.assertIn("72% of its weekly limit", self.r.hook(bg, 70, now, "7d"))
+        os.unlink(os.path.join(ca.STATE, "auto-moved-abc12345"))
+        ca.pin({"id": "abc12345", "sessionId": "abc12345-0"})
+        self.assertIsNone(self.r.hook(bg, 70, now, "7d"))                        # moved by hand: stays there
 
     def test_auto_on_off_keeps_other_hooks(self):
         p = os.path.join(self.tmp.name, "settings.json")

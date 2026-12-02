@@ -263,7 +263,8 @@ A connector on one account only fails when that account is at its limit. Reset t
 
 **Automatic move** (`clam auto on`; `clam auto on --at 70 --limit 7d` = at 70% of the weekly limit) is a Stop hook: when a reply ends, it reads the saved usage numbers (no tokens).
 It moves only background chats, at most once per chat per 30 minutes, and shows "clam: personal is at 92%. Moving this
-chat to work (35%)". Moving sends the whole chat to the other account once. Off by default.
+chat to work (35%)". Moving sends the whole chat to the other account once. A chat you moved yourself with
+`clam switch` is never moved automatically again: it stays where you put it. Off by default.
 
 ## Using only one account
 
@@ -396,8 +397,9 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
 - Idle sessions resend old numbers on every rerun: freshness comes from the session transcript's last change,
   and numbers inside one window never go down.
 - A just-moved background chat briefly reports its old login's limits. A window cannot change before it resets, so
-  a different one is rejected, and so is one that belongs to the other account. The probe is authoritative and
-  runs at least hourly.
+  a different one is rejected, and so is one that belongs to the other account. One report comes from one login, so
+  if any of its windows is the other account's, all of it is rejected: both 5h windows can reset at the same minute,
+  and the 7d window tells them apart. The probe is authoritative and runs at least hourly.
 - Concurrent sessions: atomic writes; one probe per account at a time (lock, stale after 2 min).
 - Probe failure, logout or 429: old numbers are kept and marked with their age; next try in 1 hour.
 - Bad or missing input, corrupt cache file, unknown login folder: the line still renders.

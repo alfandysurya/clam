@@ -499,6 +499,8 @@ def hook(env, at, now=None, limit="higher"):
     if used(to, limit, now) > at - 10:
         return None
     ident = os.path.basename(job_dir.rstrip("/"))
+    if os.path.exists(os.path.join(ca.STATE, "pinned-" + ident)):   # the user moved it by hand: leave it there
+        return None
     stamp = os.path.join(ca.STATE, "auto-moved-" + ident)
     if os.path.exists(stamp) and now - os.path.getmtime(stamp) < 1800:
         return None

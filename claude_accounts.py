@@ -101,13 +101,21 @@ def merge_live(old, new, others, now):
     """Combine a session's numbers with the known ones. Returns (windows, True if any number was rejected).
     A session can report wrong numbers: an idle one repeats old values, and a background session that was just
     moved shows its previous login's limits until its first reply. A window cannot change before it resets, so a
-    different one is rejected while ours is running, and so is one that is really another account's."""
-    out, rejected = {}, False
+    different one is rejected while ours is running, and so is one that is really another account's.
+    One payload comes from one login: if any of its windows is another account's and not ours, all of it is
+    rejected. Both 5h windows can reset at the same minute; the 7d one then tells them apart."""
+    def theirs(k):   # this window is another account's, and not ours
+        o, n = window(old.get(k)), window(new.get(k))
+        return n and not (o and same_window(o, n)) and any(same_window(n, x) for x in (window(d.get(k)) for d in others) if x)
+
+    out, rejected, foreign = {}, False, any(theirs(k) for _, k in WINDOWS)
     for _, k in WINDOWS:
         o, n = window(old.get(k)), window(new.get(k))
         if o and o["resets_at"] <= now and n and n["resets_at"] > now:
             o = None
-        if not n:
+        if n and foreign:
+            n, rejected = None, True
+        elif not n:
             pass
         elif o and same_window(o, n):
             n = max(o, n, key=lambda w: w["used_percentage"])   # inside one window usage only grows
@@ -531,6 +539,13 @@ def compact(s, st, account):
     return ", history of %dk tokens summarized first" % (before // 1000)
 
 
+def pin(s):
+    """A chat moved by hand stays where the user put it: the automatic move skips it from then on."""
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    for i in {s["id"], new_id(s)}:   # a cleared chat gets a new ID when it moves
+        open(os.path.join(STATE, "pinned-" + i), "w").close()
+
+
 def move(ident, to, prompt=None, full=False):
     """Move one background session to another login: same chat, same id, no copy. Returns (ok, message).
     A session keeps its saved login when resumed, so it is stopped, taken off the list (`claude rm` keeps the
@@ -620,7 +635,8 @@ SWITCH_HELP = """clam switch [work|personal|other|best] [--session ID-or-name] [
   --full            keep the whole history; without it a long chat is summarized first (see below)
 
 Moving keeps the chat, its name and its history; there is never a copy. A chat in a git worktree keeps the
-worktree. A chat cleared with /clear gets a new ID.
+worktree. A chat cleared with /clear gets a new ID. A chat moved with switch is never moved by `clam auto`
+again: it stays where you put it.
 
 Each login has its own prompt cache, so the first reply after a move reads the whole history again on the new
 login: a long chat costs several percent of its 5-hour limit. To avoid that, a chat over %dk tokens whose last
@@ -673,6 +689,7 @@ def switch(argv):
     if s["id"] != mine and not idle(s, st):
         sys.exit("Not moved: %r is busy. Try again when it is idle." % s.get("name"))
     full = "--full" in argv
+    pin(s)
     if s["id"] != mine:
         ok, msg = move(s["id"], to, prompt, full)
         print("%s: %s%s." % (s.get("name"), msg, "" if "new ID" in msg else " (ID %s)" % s["id"]))
