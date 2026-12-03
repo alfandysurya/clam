@@ -102,13 +102,15 @@ def merge_live(old, new, others, now):
     A session can report wrong numbers: an idle one repeats old values, and a background session that was just
     moved shows its previous login's limits until its first reply. A window cannot change before it resets, so a
     different one is rejected while ours is running, and so is one that is really another account's.
-    One payload comes from one login: if any of its windows is another account's and not ours, all of it is
-    rejected. Both 5h windows can reset at the same minute; the 7d one then tells them apart."""
-    def theirs(k):   # this window is another account's, and not ours
-        o, n = window(old.get(k)), window(new.get(k))
-        return n and not (o and same_window(o, n)) and any(same_window(n, x) for x in (window(d.get(k)) for d in others) if x)
+    One payload comes from one login, so it is judged whole: it is another account's when every window that
+    account knows agrees with it and ours do not. Both 5h windows can reset at the same minute; the 7d one then
+    tells them apart, in both directions."""
+    def fits(d):   # every running window d knows agrees with this payload, and there is at least one to compare
+        pairs = [(window(new.get(k)), window(d.get(k))) for _, k in WINDOWS]
+        pairs = [(n, x) for n, x in pairs if n and x and x["resets_at"] > now]
+        return bool(pairs) and all(same_window(n, x) for n, x in pairs)
 
-    out, rejected, foreign = {}, False, any(theirs(k) for _, k in WINDOWS)
+    out, rejected, foreign = {}, False, not fits(old) and any(fits(d) for d in others)
     for _, k in WINDOWS:
         o, n = window(old.get(k)), window(new.get(k))
         if o and o["resets_at"] <= now and n and n["resets_at"] > now:
@@ -120,7 +122,7 @@ def merge_live(old, new, others, now):
         elif o and same_window(o, n):
             n = max(o, n, key=lambda w: w["used_percentage"])   # inside one window usage only grows
             o = None
-        elif o or n["resets_at"] <= now or any(same_window(n, x) for x in (window(d.get(k)) for d in others) if x):
+        elif o or n["resets_at"] <= now:
             n, rejected = None, True
         if o or n:
             out[k] = n or o

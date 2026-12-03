@@ -102,6 +102,25 @@ class Merge(unittest.TestCase):
         self.assertFalse(rej)                                           # work's own payload still counts
         self.assertEqual((out["five_hour"]["used_percentage"], out["seven_day"]["used_percentage"]), (20, 76))
 
+    def test_own_payload_kept_when_5h_resets_match_the_other_login(self):
+        # Seen 2026-12-02 on Windows: both 5h windows reset at 11:40 UTC; personal had no 5h saved yet, so its own
+        # 5h looked like work's, the whole payload was dropped, and personal showed "5h --" and "no data yet".
+        T, now = 50000, 1000
+        work = {"five_hour": w(0, T - 0.4), "seven_day": w(77, 200000)}
+        mine = {"five_hour": w(17, T), "seven_day": w(42, 900000)}
+        out, rej = ca.merge_live({"seven_day": w(41, 900000)}, mine, [work], now)
+        self.assertFalse(rej)
+        self.assertEqual(out, mine)                                     # its 7d is ours: the 5h is ours too
+        out, rej = ca.merge_live({}, mine, [work], now)
+        self.assertFalse(rej)                                           # nothing saved yet: 7d is not work's either
+        self.assertEqual(out, mine)
+        moved = {"five_hour": w(0, T), "seven_day": w(77, 200000)}      # a chat just moved here, still on work's numbers
+        out, rej = ca.merge_live({"seven_day": w(41, 900000)}, moved, [work], now)
+        self.assertTrue(rej)
+        self.assertEqual(out, {"seven_day": w(41, 900000)})
+        out, rej = ca.merge_live({"seven_day": w(41, 900000)}, moved, [{"seven_day": w(77, 200000)}], now)
+        self.assertTrue(rej)                                            # work's 5h unknown: its 7d still gives it away
+
     def test_bad_input(self):
         for bad in (None, 5, "x", {}, {"used_percentage": None, "resets_at": 1},
                     {"used_percentage": True, "resets_at": 1}, {"used_percentage": 1}):
