@@ -2,6 +2,9 @@
 
 **Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
 
+clam is an independent open-source project. It is not made, endorsed or supported by Anthropic. Claude and Claude
+Code are trademarks of Anthropic.
+
 ![Saying "switch to work" moves the chat from the personal to the work account: same row, same name, same ID](docs/move.svg)
 
 ## What it can do
@@ -443,3 +446,24 @@ The animations are drawn by `python3 docs/demo.py` (no other tools needed). They
 reduced motion.
 
 Built for two accounts. A third needs code changes, not only a new row in `ACCOUNTS`.
+
+## Your accounts and Anthropic's terms
+
+- Use clam only with accounts that are yours. Sharing a login, or letting others use your account, breaks
+  Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
+- clam has no proxy and never handles login tokens: every request goes from the official, unmodified Claude Code
+  program to Anthropic, signed in through Anthropic's own login.
+- A work account usually belongs to your employer, under Anthropic's
+  [Commercial Terms](https://www.anthropic.com/legal/commercial-terms); a personal account is under the Consumer
+  Terms. Moving a chat, using `clam ask`, or sharing memory between them moves its content from one account to the
+  other. Check your employer's rules first, and the privacy settings of your personal account.
+- You are responsible for how you use your accounts, including the [Usage Policy](https://www.anthropic.com/legal/aup).
+
+## Contributing
+
+Issues and pull requests are welcome. Run both test files before you open a pull request, and use made-up data in
+tests, pictures and examples. Security problems: see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)
