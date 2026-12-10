@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.svg" alt="clam logo" width="96" height="96"></p>
+
 # clam
 
 **Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
