@@ -1,13 +1,38 @@
 <p align="center"><img src="docs/icon.svg" alt="clam logo" width="96" height="96"></p>
-
-# clam
-
-**Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
+<h1 align="center">clam</h1>
+<p align="center"><b>Cl</b>aude <b>a</b>ccount <b>m</b>anagement. Use two Claude Code accounts (personal and work) on one computer, without <code>/login</code> back and forth.</p>
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Python 3.7+" src="https://img.shields.io/badge/python-3.7%2B-3776ab">
+  <img alt="macOS, Linux, Windows (Git Bash)" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
+</p>
+<p align="center"><a href="#install-on-a-device">Install</a> · <a href="#what-it-can-do">What it can do</a> · <a href="docs/FEATURES.md">All features</a> · <a href="#develop-and-test">Develop</a></p>
 
 clam is an independent open-source project. It is not made, endorsed or supported by Anthropic. Claude and Claude
 Code are trademarks of Anthropic.
 
 ![Saying "switch to work" moves the chat from the personal to the work account: same row, same name, same ID](docs/move.svg)
+
+## Install on a device
+
+You need [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) logged in with your first (personal) account,
+git, and Python 3.7 or newer.
+
+Tell Claude Code: **"install https://github.com/alfandysurya/clam"**. Or paste these lines
+(macOS, Linux, Windows Git Bash):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alfandysurya/clam/main/install.sh | sh
+claude2 auth login   # once per device, in a normal terminal, with the second account
+clam doctor          # every line OK = the two logins are separate
+```
+
+Steps per platform, and Windows/PowerShell: **[INSTALL.md](INSTALL.md)**. Update: run the same
+line again. Earlier name: claude-accounts; the old command `claude-accounts` still works.
+
+Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
+`clam uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
+and saved chats stay.
 
 ## What it can do
 
@@ -143,24 +168,6 @@ sequenceDiagram
     Chat->>clam: grep the file for what you asked
     Chat-->>You: that part
 ```
-
-## Install on a device
-
-Tell Claude Code: **"install https://github.com/alfandysurya/clam"**. Or paste one line
-(macOS, Linux, Windows Git Bash):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/alfandysurya/clam/main/install.sh | sh
-claude2 auth login   # once per device, in a normal terminal, with the second account
-clam doctor          # every line OK = the two logins are separate
-```
-
-Steps per platform, what you need first, and Windows/PowerShell: **[INSTALL.md](INSTALL.md)**. Update: run the same
-line again. Earlier name: claude-accounts; the old command `claude-accounts` still works.
-
-Install refuses to replace a status line or a `claude2` file that it did not make (`--force` replaces the status line).
-`clam uninstall` removes the commands, skills, status line, memory notes and index, and usage cache. Logins
-and saved chats stay.
 
 ## Switch account
 
@@ -434,11 +441,15 @@ they read `~/.claude.json`, which both accounts share. Use the status line, or t
   estimated from that run, not yet measured. The 50-minute rule assumes Claude Code's 1-hour prompt cache; an older
   chat moves whole, because summarizing it would cost the old login a full read.
 
-## Test
+## Develop and test
+
+Work from a clone. `install.sh` run from inside a clone installs that clone, so you can try your changes:
 
 ```sh
-python3 -I test_claude_accounts.py -v
+git clone https://github.com/alfandysurya/clam.git && cd clam
+python3 -I test_claude_accounts.py -v   # no packages needed, standard library only
 python3 -I test_claude_memory.py -v
+sh install.sh                           # install this clone, then: clam doctor
 ```
 
 Menu bar picture with made-up data: `CLAUDE_ACCOUNTS_COMMAND="cat data.json" CLAUDE_ACCOUNTS_PREVIEW=out.png`, then run
