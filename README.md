@@ -1,8 +1,10 @@
-<p align="center"><img src="docs/icon.svg" alt="clam logo" width="96" height="96"></p>
+<p align="center"><img src="docs/icon.svg" alt="clam, Claude Code account manager, logo" width="96" height="96"></p>
 
-# clam
+# clam: two Claude Code accounts on one computer
 
-**Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth.
+**Cl**aude **a**ccount **m**anagement. Use two Claude Code accounts (personal and work) on one computer, without `/login` back and forth. A small
+Python command-line tool and macOS menu bar app that switches accounts by prompt, moves chats between them and shows
+the usage limits of both.
 
 clam is an independent open-source project. It is not made, endorsed or supported by Anthropic. Claude and Claude
 Code are trademarks of Anthropic.
@@ -465,6 +467,15 @@ Built for two accounts. A third needs code changes, not only a new row in `ACCOU
 
 Issues and pull requests are welcome. Run both test files before you open a pull request, and use made-up data in
 tests, pictures and examples. Security problems: see [SECURITY.md](SECURITY.md).
+
+## More projects
+
+Other open-source projects by [@alfandysurya](https://github.com/alfandysurya):
+
+- [Nihongo Dojo](https://github.com/alfandysurya/nihongo-dojo): JLPT N5/N4 Japanese study app (kana, kanji, vocabulary) with spaced repetition ([live](https://alfandysurya.github.io/nihongo-dojo/)).
+- [finaci-trading-bot](https://github.com/alfandysurya/finaci-trading-bot): paper-first US stock screener and trading assistant in Python.
+- [Inside the Digit Machine](https://github.com/alfandysurya/digit-machine-explainer): interactive CNN explainer: draw a digit and watch a neural network read it ([live](https://alfandysurya.github.io/digit-machine-explainer/)).
+- [Pockéd](https://github.com/alfandysurya/pocked): payday budgeting PWA for households, built with React and Supabase ([live](https://alfandysurya.github.io/pocked/)).
 
 ## License
 
